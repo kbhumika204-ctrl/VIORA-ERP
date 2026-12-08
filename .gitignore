@@ -1,0 +1,37 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Build outputs
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+storage/
+uploads/
+
+# Generated Prisma client (regenerated on install/build)
+apps/api/src/generated/
+
+# Logs & runtime
+logs/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Docker volumes
+.docker-data/
+
+# Testing & coverage
+coverage/
+.nyc_output/

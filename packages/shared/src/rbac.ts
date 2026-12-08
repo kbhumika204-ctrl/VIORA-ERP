@@ -1,0 +1,155 @@
+export const SYSTEM_ROLE_CODES = [
+  'SUPER_ADMIN',
+  'BRANCH_ADMIN',
+  'COUNSELOR',
+  'ACCOUNTANT',
+  'FACULTY',
+  'STUDENT',
+] as const;
+
+export type SystemRoleCode = (typeof SYSTEM_ROLE_CODES)[number];
+
+export const PERMISSIONS = {
+  ALL: '*',
+  BRANCHES_READ: 'branches:read',
+  BRANCHES_WRITE: 'branches:write',
+  ROLES_READ: 'roles:read',
+  ROLES_WRITE: 'roles:write',
+  USERS_READ: 'users:read',
+  USERS_WRITE: 'users:write',
+  AUDIT_READ: 'audit:read',
+  ACADEMICS_READ: 'academics:read',
+  ACADEMICS_WRITE: 'academics:write',
+  COURSES_WRITE: 'courses:write',
+  CRM_READ: 'crm:read',
+  CRM_WRITE: 'crm:write',
+  ADMISSIONS_READ: 'admissions:read',
+  ADMISSIONS_WRITE: 'admissions:write',
+  FEES_READ: 'fees:read',
+  FEES_READ_OWN: 'fees:read:own',
+  FEES_WRITE: 'fees:write',
+  ATTENDANCE_READ: 'attendance:read',
+  ATTENDANCE_READ_OWN: 'attendance:read:own',
+  ATTENDANCE_WRITE: 'attendance:write',
+  FACULTY_READ: 'faculty:read',
+  FACULTY_WRITE: 'faculty:write',
+  LMS_READ: 'lms:read',
+  LMS_WRITE: 'lms:write',
+  ASSESSMENTS_READ: 'assessments:read',
+  ASSESSMENTS_WRITE: 'assessments:write',
+  CERTIFICATES_READ: 'certificates:read',
+  CERTIFICATES_READ_OWN: 'certificates:read:own',
+  CERTIFICATES_WRITE: 'certificates:write',
+  REPORTS_READ: 'reports:read',
+  NOTIFICATIONS_READ: 'notifications:read',
+  NOTIFICATIONS_WRITE: 'notifications:write',
+} as const;
+
+export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
+
+export interface DefaultRoleTemplate {
+  code: SystemRoleCode;
+  name: string;
+  description: string;
+  permissions: readonly PermissionCode[];
+}
+
+export const DEFAULT_ROLE_TEMPLATES: readonly DefaultRoleTemplate[] = [
+  {
+    code: 'SUPER_ADMIN',
+    name: 'Super Admin',
+    description: 'Full institute-wide administrative access across all branches.',
+    permissions: [PERMISSIONS.ALL],
+  },
+  {
+    code: 'BRANCH_ADMIN',
+    name: 'Branch Admin',
+    description: 'Full operational control scoped to an assigned branch.',
+    permissions: [
+      PERMISSIONS.BRANCHES_READ,
+      PERMISSIONS.ROLES_READ,
+      PERMISSIONS.USERS_READ,
+      PERMISSIONS.USERS_WRITE,
+      PERMISSIONS.AUDIT_READ,
+      PERMISSIONS.ACADEMICS_READ,
+      PERMISSIONS.ACADEMICS_WRITE,
+      PERMISSIONS.CRM_READ,
+      PERMISSIONS.CRM_WRITE,
+      PERMISSIONS.ADMISSIONS_READ,
+      PERMISSIONS.ADMISSIONS_WRITE,
+      PERMISSIONS.FEES_READ,
+      PERMISSIONS.FEES_WRITE,
+      PERMISSIONS.ATTENDANCE_READ,
+      PERMISSIONS.ATTENDANCE_WRITE,
+      PERMISSIONS.FACULTY_READ,
+      PERMISSIONS.FACULTY_WRITE,
+      PERMISSIONS.LMS_READ,
+      PERMISSIONS.LMS_WRITE,
+      PERMISSIONS.ASSESSMENTS_READ,
+      PERMISSIONS.ASSESSMENTS_WRITE,
+      PERMISSIONS.CERTIFICATES_READ,
+      PERMISSIONS.CERTIFICATES_WRITE,
+      PERMISSIONS.REPORTS_READ,
+      PERMISSIONS.NOTIFICATIONS_READ,
+      PERMISSIONS.NOTIFICATIONS_WRITE,
+    ],
+  },
+  {
+    code: 'COUNSELOR',
+    name: 'Counselor',
+    description: 'Leads, inquiries, counseling pipeline, admissions, course catalog, and fee intake.',
+    permissions: [
+      PERMISSIONS.BRANCHES_READ,
+      PERMISSIONS.ACADEMICS_READ,
+      PERMISSIONS.COURSES_WRITE,
+      PERMISSIONS.CRM_READ,
+      PERMISSIONS.CRM_WRITE,
+      PERMISSIONS.ADMISSIONS_READ,
+      PERMISSIONS.ADMISSIONS_WRITE,
+      PERMISSIONS.FEES_READ,
+      PERMISSIONS.FEES_WRITE,
+      PERMISSIONS.REPORTS_READ,
+    ],
+  },
+  {
+    code: 'ACCOUNTANT',
+    name: 'Accountant',
+    description: 'Fee structures, collections, receipts, and financial reports.',
+    permissions: [
+      PERMISSIONS.BRANCHES_READ,
+      PERMISSIONS.ADMISSIONS_READ,
+      PERMISSIONS.FEES_READ,
+      PERMISSIONS.FEES_WRITE,
+      PERMISSIONS.REPORTS_READ,
+    ],
+  },
+  {
+    code: 'FACULTY',
+    name: 'Faculty',
+    description: 'Batch delivery, attendance, LMS materials, and assessments.',
+    permissions: [
+      PERMISSIONS.BRANCHES_READ,
+      PERMISSIONS.ACADEMICS_READ,
+      PERMISSIONS.ATTENDANCE_READ,
+      PERMISSIONS.ATTENDANCE_WRITE,
+      PERMISSIONS.LMS_READ,
+      PERMISSIONS.LMS_WRITE,
+      PERMISSIONS.ASSESSMENTS_READ,
+      PERMISSIONS.ASSESSMENTS_WRITE,
+      PERMISSIONS.REPORTS_READ,
+    ],
+  },
+  {
+    code: 'STUDENT',
+    name: 'Student',
+    description: 'Student portal access to own classes, attendance, fees, LMS, and certificates.',
+    permissions: [
+      PERMISSIONS.ACADEMICS_READ,
+      PERMISSIONS.ATTENDANCE_READ_OWN,
+      PERMISSIONS.FEES_READ_OWN,
+      PERMISSIONS.LMS_READ,
+      PERMISSIONS.ASSESSMENTS_READ,
+      PERMISSIONS.CERTIFICATES_READ_OWN,
+    ],
+  },
+] as const;

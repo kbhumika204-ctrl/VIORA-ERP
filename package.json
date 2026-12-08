@@ -1,0 +1,21 @@
+{
+  "name": "computer-institute-erp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Modular monolith foundation for Computer Institute ERP",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace=@erp/api",
+    "dev:web": "npm run dev --workspace=@erp/web",
+    "build": "npm run build --workspace=@erp/shared && npm run build --workspace=@erp/api && npm run build --workspace=@erp/web",
+    "typecheck": "npm run typecheck --workspace=@erp/shared && npm run typecheck --workspace=@erp/api && npm run typecheck --workspace=@erp/web",
+    "test": "npm run test --workspace=@erp/api"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  }
+}

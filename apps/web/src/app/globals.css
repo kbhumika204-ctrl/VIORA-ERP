@@ -1,0 +1,80 @@
+@import 'tailwindcss';
+@import '../styles/tokens.css';
+
+@theme {
+  --color-royal-purple: var(--erp-purple);
+  --color-coral: var(--erp-coral);
+  --color-warm-cream: var(--erp-cream);
+  --color-erp-ink: var(--erp-ink);
+  --color-erp-muted: var(--erp-ink-muted);
+  --color-erp-border: var(--erp-border-subtle);
+  --radius-card: var(--erp-radius-card);
+  --radius-control: var(--erp-radius-control);
+}
+
+html,
+body {
+  min-height: 100%;
+  background:
+    var(--erp-bg-accent-purple),
+    var(--erp-bg-accent-coral),
+    var(--erp-bg-canvas);
+  background-attachment: fixed;
+  color: var(--erp-ink);
+  font-family: var(--erp-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.erp-glass-card {
+  background: var(--erp-surface-elevated);
+  border: 1px solid var(--erp-border-subtle);
+  border-radius: var(--erp-radius-card);
+  box-shadow: var(--erp-shadow-card);
+}
+
+.erp-glass-surface {
+  background: var(--erp-surface-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--erp-border-subtle);
+  box-shadow: var(--erp-shadow-layer);
+}
+
+.erp-sidebar-3d {
+  background: var(--g900);
+  box-shadow: var(--erp-shadow-sidebar);
+}
+
+.erp-kpi-purple {
+  background: linear-gradient(135deg, var(--erp-purple-top) 0%, var(--erp-purple) 55%, var(--erp-purple-deep) 100%);
+  box-shadow: var(--erp-shadow-kpi-purple);
+}
+
+.erp-kpi-coral {
+  background: linear-gradient(135deg, var(--erp-coral-top) 0%, var(--erp-coral) 55%, var(--erp-coral-deep) 100%);
+  box-shadow: var(--erp-shadow-kpi-coral);
+}
+
+.erp-3d-lift {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.erp-3d-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--erp-shadow-card-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .erp-3d-lift:hover {
+    transform: none;
+  }
+}

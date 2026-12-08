@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "gravitas": {
+      "commit": "06b04ce92b824cef34f7a5738368651d9c1da3d0",
+      "computedHash": "1590653ccc374bc3d1309d49751d70273a58e51b029ab9808582e0e89a148b66",
+      "skillPath": "skills/gravitas/SKILL.md",
+      "source": "udaysharmadev/Gravitas",
+      "sourceType": "github"
+    },
+    "unslop": {
+      "commit": "0cf9e9e4c5a73dfef6484574cee4e52fb03603b8",
+      "computedHash": "e6fe9e2488cf57f90f7483b998a692e85630fa01596c9a9fa91ceaf947bb1e58",
+      "skillPath": "skills/unslop/SKILL.md",
+      "source": "MohamedAbdallah-14/unslop",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

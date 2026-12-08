@@ -1,0 +1,176 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Length 6757 >>
+stream
+0.059 0.231 0.180 rg 36 728 523 82 re f
+0.851 0.647 0.129 rg 36 724 523 4 re f
+BT /F2 18 Tf 1 1 1 rg 1 0 0 1 52 780 Tm (COMPUTER INSTITUTE ERP) Tj ET
+BT /F1 10.5 Tf 0.98 0.96 0.88 rg 1 0 0 1 52 760 Tm (Project Delivery, Technology Stack & Platform Architecture Report) Tj ET
+BT /F1 9 Tf 0.79 0.89 0.48 rg 1 0 0 1 52 742 Tm (Generated: 2026-12-07 | Scope: Phases 0 - 5 Completed & Verified) Tj ET
+0.984 0.973 0.937 rg 36 686 523 22 re f
+0.059 0.231 0.180 rg 36 686 4 22 re f
+BT /F2 11.5 Tf 0.059 0.231 0.180 rg 1 0 0 1 48 692 Tm (1. Executive Summary) Tj ET
+BT /F1 9.5 Tf 0.15 0.18 0.17 rg 1 0 0 1 44 668 Tm (The Computer Institute ERP is a production-grade, multi-tenant SaaS application) Tj ET
+BT /F1 9.5 Tf 0.15 0.18 0.17 rg 1 0 0 1 44 655 Tm (engineered as a modular monolith with strict tenant and branch isolation, role-based) Tj ET
+BT /F1 9.5 Tf 0.15 0.18 0.17 rg 1 0 0 1 44 642 Tm (access control \(RBAC\), PostgreSQL Row-Level Security \(RLS\), and an integer-paise) Tj ET
+BT /F1 9.5 Tf 0.15 0.18 0.17 rg 1 0 0 1 44 629 Tm (financial ledger. Phases 0 through 5 have been implemented, migrated to Supabase) Tj ET
+BT /F1 9.5 Tf 0.15 0.18 0.17 rg 1 0 0 1 44 616 Tm (PostgreSQL, and verified via automated integration tests.) Tj ET
+0.984 0.973 0.937 rg 36 588 523 22 re f
+0.059 0.231 0.180 rg 36 588 4 22 re f
+BT /F2 11.5 Tf 0.059 0.231 0.180 rg 1 0 0 1 48 594 Tm (2. Work Completed by Phase) Tj ET
+BT /F2 10 Tf 0.078 0.318 0.239 rg 1 0 0 1 44 568 Tm (Phase 0 - Monorepo & Modular Backend Foundation) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 554 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 554 Tm (Workspace Architecture: Configured npm workspaces across apps/web \(frontend\),) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 541 Tm (apps/api \(backend\), and packages/shared \(RBAC & shared contracts\) with TypeScript) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 528 Tm (strict mode.) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 513 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 513 Tm (API Scaffolding: Registered 16 domain modules in NestJS with global /api/v1) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 500 Tm (prefix, ValidationPipe \(whitelist + forbidNonWhitelisted\), Swagger OpenAPI docs,) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 487 Tm (and health endpoints.) Tj ET
+BT /F2 10 Tf 0.078 0.318 0.239 rg 1 0 0 1 44 470 Tm (Phase 1 & 2 - Identity, RBAC, RLS & Corporate Design System) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 456 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 456 Tm (Multi-Tenant Auth: Implemented institute bootstrap, Argon2id password hashing, JWT) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 443 Tm (access tokens, rotating refresh sessions with replay reuse detection, and user) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 430 Tm (session revocation.) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 415 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 415 Tm (RBAC & Audit Trail: Built 6 system roles \(SUPER_ADMIN, BRANCH_ADMIN, COUNSELOR,) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 402 Tm (ACCOUNTANT, FACULTY, STUDENT\), permission guards, and immutable audit logging.) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 387 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 387 Tm (UI Design System: Built the Forest Green \(#0f3b2e\), Gold \(#d9a521\), Lime) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 374 Tm (\(#9cc63b\), and Cream \(#fbf8ef\) workspace shell, collapsible sidebar, English/Hindi) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 361 Tm (i18n switcher, theme toggle, 3D KPI cards, reusable DataTable, and login portal.) Tj ET
+BT /F2 10 Tf 0.078 0.318 0.239 rg 1 0 0 1 44 344 Tm (Phase 3 - Institute, Branch, Course, Batch & Faculty Management) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 330 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 330 Tm (Branch Management: Branch CRUD, active/inactive guards, branch-wise) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 317 Tm (student/staff/faculty/batch counts, and collection summaries with branch-manager) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 304 Tm (scoping.) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 289 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 289 Tm (Academics & Faculty: Global Course master with syllabus & fee structure \(Super) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 276 Tm (Admin controlled\), Batch capacity & timetable management, Faculty multi-branch) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 263 Tm (approval workflow, and Student batch enrollments.) Tj ET
+BT /F2 10 Tf 0.078 0.318 0.239 rg 1 0 0 1 44 246 Tm (Phase 4 - CRM, Inquiries, Follow-Ups & Admissions) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 232 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 232 Tm (Inquiry Pipeline: NEW -> CONTACTED -> INTERESTED -> CONVERTED -> LOST pipeline) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 219 Tm (with Table and Kanban Board views, branch-scoped duplicate phone protection,) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 206 Tm (counselor assignment/reassignment, Today/Overdue follow-up buckets, and counselor) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 193 Tm (conversion analytics.) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 178 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 178 Tm (Admissions & Document Vault: 1-click inquiry-to-admission conversion and direct) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 165 Tm (walk-in admissions with dynamic batch seat validation, auto-generated installment) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 152 Tm (schedules, and private multipart document uploads \(PDF/PNG/JPG/WEBP <= 5 MB\) with) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 139 Tm (magic-byte validation and authenticated streaming downloads.) Tj ET
+BT /F2 10 Tf 0.078 0.318 0.239 rg 1 0 0 1 44 122 Tm (Phase 5 - Finance, Integer-Paise Ledger, Receipts & Reversals) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 108 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 108 Tm (Paise-Exact Financial Engine: All fee calculations use 64-bit integer paise) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 95 Tm (\(BigInt\) with zero floating-point arithmetic, PostgreSQL FOR UPDATE row locking on) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 82 Tm (fee_installments to prevent concurrent double-credits, and idempotency-key) Tj ET
+0.85 0.87 0.84 RG 0.6 w 36 42 m 559 42 l S
+BT /F1 8.5 Tf 0.40 0.45 0.42 rg 1 0 0 1 36 28 Tm (Computer Institute ERP - Production Engineering Summary) Tj ET
+BT /F1 8.5 Tf 0.40 0.45 0.42 rg 1 0 0 1 505 28 Tm (Page 1 of 2) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 6485 >>
+stream
+0.984 0.973 0.937 rg 36 785 523 26 re f
+0.059 0.231 0.180 RG 0.8 w 36 785 523 26 re S
+BT /F2 9.5 Tf 0.059 0.231 0.180 rg 1 0 0 1 48 794 Tm (COMPUTER INSTITUTE ERP   TECHNICAL & PLATFORM REPORT) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 755 Tm (deduplication.) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 740 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 740 Tm (Offline Payment Approvals & Receipts: Supports Cash \(auto-approved\) plus Cheque) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 727 Tm (and Bank Transfer \(with reference validation & manager/owner approval\). Issues) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 714 Tm (atomic branch-wise and Indian financial-year-wise sequential PDF receipts \(e.g.) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 701 Tm (RCPT-CITY-01-2026-27-0001\).) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 686 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 686 Tm (Append-Only Ledger, Reversals & Discounts: fee_ledger_entries is protected by a) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 673 Tm (PostgreSQL BEFORE UPDATE OR DELETE trigger. Mistakes are corrected via) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 660 Tm (reason-backed reversal approvals; student discounts follow a Super Admin approval) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 647 Tm (workflow. Online gateways \(Razorpay/Cashfree\) remain disabled pending client) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 634 Tm (approval.) Tj ET
+0.984 0.973 0.937 rg 36 607 523 22 re f
+0.059 0.231 0.180 rg 36 607 4 22 re f
+BT /F2 11.5 Tf 0.059 0.231 0.180 rg 1 0 0 1 48 613 Tm (3. Technologies & Packages Used) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 589 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 589 Tm (Frontend \(@erp/web\): Next.js 16.5.0 \(App Router, Webpack build\), React 19.3.1,) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 576 Tm (TypeScript 5.9.3, Tailwind CSS 4.3.3, class-variance-authority 0.7.1, clsx 2.1.1,) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 563 Tm (tailwind-merge 3.3.0, Lucide React 0.511.0.) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 548 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 548 Tm (Backend \(@erp/api\): NestJS 12.6.3 \(Core, Common, Platform-Express\), Swagger) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 535 Tm (12.1.3, Throttler 6.8.0, JWT 12.0.5, Argon2 0.45.2, class-validator 0.14.3,) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 522 Tm (class-transformer 0.5.1, Zod 4.6.7, BullMQ 6.7.12.) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 507 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 507 Tm (Database & ORM: Prisma 7.10.1 \(@prisma/client + @prisma/adapter-pg\), node-postgres) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 494 Tm (\(pg 8.16.3\), PostgreSQL 17 with 7 versioned SQL migrations \(0000 through 0006\).) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 479 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 479 Tm (Testing & PDF Generation: Vitest 5.1.2, Supertest 7.1.0, @nestjs/testing 12.6.3,) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 466 Tm (unplugin-swc 2.0.0, and pure TypeScript PDF-1.4 binary generation for fee) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 453 Tm (receipts.) Tj ET
+0.984 0.973 0.937 rg 36 426 523 22 re f
+0.059 0.231 0.180 rg 36 426 4 22 re f
+BT /F2 11.5 Tf 0.059 0.231 0.180 rg 1 0 0 1 48 432 Tm (4. Platforms & Infrastructure Used) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 408 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 408 Tm (Database Platform: Supabase Managed PostgreSQL 17 \(Project: Viora, Region:) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 395 Tm (ap-south-1, pooled connection via aws-1-ap-south-1.pooler.supabase.com:5432\) with) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 382 Tm (FORCE ROW LEVEL SECURITY and dedicated least-privilege erp_runtime role.) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 367 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 367 Tm (Runtime & Monorepo: Node.js \(>=22.0.0\) and npm \(>=10.0.0\) workspaces on Windows,) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 354 Tm (serving API on port 4000 and Next.js Web UI on port 3000.) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 339 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 339 Tm (Private Document Storage: LocalPrivateStorageAdapter \(apps/api/.private-storage\)) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 326 Tm (storing admission KYC documents outside the public webroot behind authenticated) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 313 Tm (streaming.) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 298 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 298 Tm (MCP & Engineering Tooling: Supabase MCP \(schema inspection, SQL checks, and) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 285 Tm (security/performance advisors\) alongside Prisma Migrate and Vitest.) Tj ET
+0.984 0.973 0.937 rg 36 258 523 22 re f
+0.059 0.231 0.180 rg 36 258 4 22 re f
+BT /F2 11.5 Tf 0.059 0.231 0.180 rg 1 0 0 1 48 264 Tm (5. Verification & Current Status) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 240 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 240 Tm (Typechecking: Passed across all 3 workspaces \(@erp/shared, @erp/api, @erp/web\)) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 227 Tm (with tsc --noEmit \(exit code 0\).) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 212 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 212 Tm (Automated Integration Tests: All 5 Vitest suites \(app.spec.ts, phase1.spec.ts,) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 199 Tm (phase3.spec.ts, phase4.spec.ts, phase5.spec.ts\) passed: 25/25 tests passing) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 186 Tm (against live Supabase PostgreSQL.) Tj ET
+BT /F2 9.5 Tf 0.851 0.647 0.129 rg 1 0 0 1 48 171 Tm (-) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 171 Tm (Production Builds & DB Advisors: nest build and next build --webpack succeeded) Tj ET
+BT /F1 9.3 Tf 0.15 0.18 0.17 rg 1 0 0 1 60 158 Tm (\(exit code 0\). Supabase Security Advisors report 0 errors and 0 warnings.) Tj ET
+0.85 0.87 0.84 RG 0.6 w 36 42 m 559 42 l S
+BT /F1 8.5 Tf 0.40 0.45 0.42 rg 1 0 0 1 36 28 Tm (Computer Institute ERP - Production Engineering Summary) Tj ET
+BT /F1 8.5 Tf 0.40 0.45 0.42 rg 1 0 0 1 505 28 Tm (Page 2 of 2) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000191 00000 n 
+0000000266 00000 n 
+0000007075 00000 n 
+0000007211 00000 n 
+0000013748 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+13884
+%%EOF
