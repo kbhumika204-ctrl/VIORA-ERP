@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -17,12 +18,15 @@ import {
   MinLength,
 } from 'class-validator';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
+import { scanBufferForMalware } from '../../common/storage/file-security.util';
+import { LocalPrivateStorageAdapter } from '../../common/storage/local-private-storage.adapter';
 import { AppEnv } from '../../config/env.schema';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService, RecordAuditEntry } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   buildCertificatePdf,
+  CertificatePdfImageAsset,
   CertificateTemplateKey,
 } from './certificate-pdf.util';
 
@@ -30,7 +34,68 @@ const TEMPLATE_KEYS: readonly CertificateTemplateKey[] = [
   'CLASSIC_FOREST',
   'ROYAL_GOLD',
   'MODERN_EMERALD',
+  'CUSTOM_UPLOAD',
 ];
+
+const MAX_CERT_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+const ALLOWED_CERT_IMAGE_MIMES: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+};
+
+function matchesCertImageMagicBytes(buf: Buffer, mimeType: string): boolean {
+  if (mimeType === 'image/png') {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47
+    );
+  }
+  if (mimeType === 'image/jpeg') {
+    return (
+      buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff
+    );
+  }
+  return false;
+}
+
+function validateCertificateImageUpload(
+  file: {
+    buffer: Buffer;
+    mimetype: string;
+    originalname: string;
+    size: number;
+  },
+  label: string,
+): { ext: string; sanitizedName: string } {
+  if (!file.buffer || file.size <= 0) {
+    throw new BadRequestException(`${label} file is empty`);
+  }
+  if (file.size > MAX_CERT_IMAGE_BYTES) {
+    throw new BadRequestException(`${label} exceeds maximum size of 5 MB`);
+  }
+  const ext = ALLOWED_CERT_IMAGE_MIMES[file.mimetype];
+  if (!ext) {
+    throw new BadRequestException(
+      `${label} must be a PNG or JPG image`,
+    );
+  }
+  if (!matchesCertImageMagicBytes(file.buffer, file.mimetype)) {
+    throw new BadRequestException(
+      `${label} file signature does not match ${file.mimetype}`,
+    );
+  }
+  scanBufferForMalware(file.buffer);
+  const sanitizedName =
+    file.originalname
+      .replace(/[/\\]/g, '_')
+      .replace(/[^a-zA-Z0-9._ -]/g, '_')
+      .slice(0, 160) || `${label.toLowerCase()}.${ext}`;
+  return { ext, sanitizedName };
+}
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -80,6 +145,14 @@ export class IssueCertificateDto {
   templateKey?: CertificateTemplateKey;
 
   @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Optional center certificate template & signature config ID',
+  })
+  @IsOptional()
+  @IsUUID()
+  templateConfigId?: string;
+
+  @ApiPropertyOptional({
     description:
       'If true (or issued by FACULTY), creates as PENDING_APPROVAL until approved by Admin.',
   })
@@ -104,6 +177,36 @@ export class RevokeCertificateDto {
   reason!: string;
 }
 
+export class UpsertCertificateTemplateDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  branchId?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  courseId?: string;
+
+  @ApiProperty({ example: 'Main Center Official Certificate Format' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  name!: string;
+
+  @ApiPropertyOptional({ example: 'Dr. Bhumika Kothari' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  signatoryName?: string;
+
+  @ApiPropertyOptional({ example: 'Center Director' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  signatoryTitle?: string;
+}
+
 @Injectable()
 export class CertificatesService {
   constructor(
@@ -111,6 +214,7 @@ export class CertificatesService {
     private readonly auditService: AuditService,
     private readonly notifications: NotificationsService,
     private readonly config: ConfigService<AppEnv, true>,
+    private readonly storage: LocalPrivateStorageAdapter,
   ) {}
 
   private async recordAudit(actor: AuthenticatedUser, entry: RecordAuditEntry) {
@@ -149,8 +253,8 @@ export class CertificatesService {
         branchId: actor.branchId,
         role: actor.roleCode,
       },
-      async (tx) =>
-        tx.certificate.findMany({
+      async (tx) => {
+        const rows = await tx.certificate.findMany({
           where: {
             tenantId: actor.tenantId,
             ...(scopedBranchId ? { branchId: scopedBranchId } : {}),
@@ -164,6 +268,7 @@ export class CertificatesService {
             certificateNumber: true,
             verificationToken: true,
             templateKey: true,
+            templateConfigId: true,
             status: true,
             title: true,
             grade: true,
@@ -181,8 +286,32 @@ export class CertificatesService {
             issuedBy: { select: { id: true, fullName: true } },
             approvedBy: { select: { id: true, fullName: true } },
             revokedBy: { select: { id: true, fullName: true } },
+            templateConfig: {
+              select: {
+                id: true,
+                name: true,
+                templateObjectKey: true,
+                signatureObjectKey: true,
+                signatoryName: true,
+                signatoryTitle: true,
+              },
+            },
           },
-        }),
+        });
+        return rows.map(({ templateConfig, ...rest }) => ({
+          ...rest,
+          templateConfig: templateConfig
+            ? {
+                id: templateConfig.id,
+                name: templateConfig.name,
+                hasTemplateImage: Boolean(templateConfig.templateObjectKey),
+                hasSignatureImage: Boolean(templateConfig.signatureObjectKey),
+                signatoryName: templateConfig.signatoryName,
+                signatoryTitle: templateConfig.signatoryTitle,
+              }
+            : null,
+        }));
+      },
     );
   }
 
@@ -264,6 +393,64 @@ export class CertificatesService {
           );
         }
 
+        // Resolve center certificate template & signature config if applicable
+        let resolvedTemplateConfigId: string | null = null;
+        if (dto.templateConfigId) {
+          const tpl = await tx.certificateTemplateConfig.findFirst({
+            where: {
+              id: dto.templateConfigId,
+              tenantId: actor.tenantId,
+              branchId: batch.branchId,
+              isActive: true,
+            },
+            select: { id: true, courseId: true },
+          });
+          if (!tpl) {
+            throw new NotFoundException(
+              'Selected center certificate template not found for this branch',
+            );
+          }
+          if (tpl.courseId && tpl.courseId !== batch.courseId) {
+            throw new BadRequestException(
+              'Selected template belongs to a different course',
+            );
+          }
+          resolvedTemplateConfigId = tpl.id;
+        } else if (dto.templateKey === 'CUSTOM_UPLOAD' || !dto.templateKey) {
+          const courseSpecific = await tx.certificateTemplateConfig.findFirst({
+            where: {
+              tenantId: actor.tenantId,
+              branchId: batch.branchId,
+              courseId: batch.courseId,
+              isActive: true,
+            },
+            select: { id: true },
+          });
+          const branchDefault = courseSpecific
+            ? null
+            : await tx.certificateTemplateConfig.findFirst({
+                where: {
+                  tenantId: actor.tenantId,
+                  branchId: batch.branchId,
+                  courseId: null,
+                  isActive: true,
+                },
+                select: { id: true },
+              });
+          resolvedTemplateConfigId =
+            courseSpecific?.id ?? branchDefault?.id ?? null;
+
+          if (dto.templateKey === 'CUSTOM_UPLOAD' && !resolvedTemplateConfigId) {
+            throw new BadRequestException(
+              'No uploaded certificate format found for this center/course. Upload a template first or select a built-in style.',
+            );
+          }
+        }
+
+        const resolvedTemplateKey: CertificateTemplateKey =
+          dto.templateKey ??
+          (resolvedTemplateConfigId ? 'CUSTOM_UPLOAD' : 'CLASSIC_FOREST');
+
         const suffix = Date.now().toString(36).toUpperCase();
         const certificateNumber = `CERT-${batch.branch.code.slice(0, 6).toUpperCase()}-${suffix}`;
 
@@ -278,7 +465,8 @@ export class CertificatesService {
             approvedByUserId: needsApproval ? null : actor.userId,
             approvedAt: needsApproval ? null : new Date(),
             certificateNumber,
-            templateKey: dto.templateKey ?? 'CLASSIC_FOREST',
+            templateKey: resolvedTemplateKey,
+            templateConfigId: resolvedTemplateConfigId,
             status: needsApproval ? 'PENDING_APPROVAL' : 'ISSUED',
             title: dto.title.trim(),
             grade: dto.grade?.trim() || null,
@@ -290,6 +478,7 @@ export class CertificatesService {
             certificateNumber: true,
             verificationToken: true,
             templateKey: true,
+            templateConfigId: true,
             status: true,
             title: true,
             grade: true,
@@ -568,6 +757,16 @@ export class CertificatesService {
             batch: { select: { code: true } },
             studentUser: { select: { fullName: true } },
             issuedBy: { select: { fullName: true } },
+            templateConfig: {
+              select: {
+                templateObjectKey: true,
+                templateMimeType: true,
+                signatureObjectKey: true,
+                signatureMimeType: true,
+                signatoryName: true,
+                signatoryTitle: true,
+              },
+            },
           },
         });
         if (!cert) {
@@ -577,6 +776,38 @@ export class CertificatesService {
           throw new ForbiddenException(
             'Certificate is pending administrative approval',
           );
+        }
+
+        let templateImage: CertificatePdfImageAsset | null = null;
+        let signatureImage: CertificatePdfImageAsset | null = null;
+
+        if (
+          cert.templateConfig?.templateObjectKey &&
+          cert.templateConfig.templateMimeType
+        ) {
+          const buf = await this.storage
+            .readPrivateObject(cert.templateConfig.templateObjectKey)
+            .catch(() => null);
+          if (buf) {
+            templateImage = {
+              buffer: buf,
+              mimeType: cert.templateConfig.templateMimeType,
+            };
+          }
+        }
+        if (
+          cert.templateConfig?.signatureObjectKey &&
+          cert.templateConfig.signatureMimeType
+        ) {
+          const buf = await this.storage
+            .readPrivateObject(cert.templateConfig.signatureObjectKey)
+            .catch(() => null);
+          if (buf) {
+            signatureImage = {
+              buffer: buf,
+              mimeType: cert.templateConfig.signatureMimeType,
+            };
+          }
         }
 
         const publicUrl = this.config.get('PUBLIC_APP_URL', { infer: true });
@@ -594,15 +825,482 @@ export class CertificatesService {
           grade: cert.grade,
           issuedAt: cert.issuedAt,
           issuedByName: cert.issuedBy.fullName,
+          signatoryName: cert.templateConfig?.signatoryName,
+          signatoryTitle: cert.templateConfig?.signatoryTitle,
           templateKey: cert.templateKey,
           status: cert.status,
           revocationReason: cert.revocationReason,
           verificationUrl,
+          templateImage,
+          signatureImage,
         });
 
         return {
           filename: `${cert.certificateNumber}.pdf`,
           buffer,
+        };
+      },
+    );
+  }
+
+  async listTemplates(actor: AuthenticatedUser, branchId?: string) {
+    if (
+      actor.roleCode !== 'SUPER_ADMIN' &&
+      branchId &&
+      branchId !== actor.branchId
+    ) {
+      throw new ForbiddenException(
+        'Cannot inspect templates outside your permitted branch',
+      );
+    }
+    const scopedBranchId =
+      actor.roleCode === 'SUPER_ADMIN'
+        ? branchId
+        : (actor.branchId ?? undefined);
+
+    return this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        const rows = await tx.certificateTemplateConfig.findMany({
+          where: {
+            tenantId: actor.tenantId,
+            ...(scopedBranchId ? { branchId: scopedBranchId } : {}),
+          },
+          orderBy: [{ branchId: 'asc' }, { updatedAt: 'desc' }],
+          select: {
+            id: true,
+            branchId: true,
+            courseId: true,
+            name: true,
+            templateObjectKey: true,
+            templateMimeType: true,
+            templateFileName: true,
+            signatureObjectKey: true,
+            signatureMimeType: true,
+            signatureFileName: true,
+            signatoryName: true,
+            signatoryTitle: true,
+            isActive: true,
+            updatedAt: true,
+            branch: { select: { id: true, code: true, name: true } },
+            course: { select: { id: true, code: true, name: true } },
+            uploadedBy: { select: { id: true, fullName: true } },
+          },
+        });
+        return rows.map((row) => ({
+          id: row.id,
+          branchId: row.branchId,
+          courseId: row.courseId,
+          name: row.name,
+          hasTemplateImage: Boolean(row.templateObjectKey),
+          templateMimeType: row.templateMimeType,
+          templateFileName: row.templateFileName,
+          hasSignatureImage: Boolean(row.signatureObjectKey),
+          signatureMimeType: row.signatureMimeType,
+          signatureFileName: row.signatureFileName,
+          signatoryName: row.signatoryName,
+          signatoryTitle: row.signatoryTitle,
+          isActive: row.isActive,
+          updatedAt: row.updatedAt,
+          branch: row.branch,
+          course: row.course,
+          uploadedBy: row.uploadedBy,
+        }));
+      },
+    );
+  }
+
+  async upsertTemplate(
+    actor: AuthenticatedUser,
+    dto: UpsertCertificateTemplateDto,
+    files: {
+      templateFile?: Array<{
+        buffer: Buffer;
+        mimetype: string;
+        originalname: string;
+        size: number;
+      }>;
+      signatureFile?: Array<{
+        buffer: Buffer;
+        mimetype: string;
+        originalname: string;
+        size: number;
+      }>;
+    },
+    ipAddress?: string,
+  ) {
+    const targetBranchId =
+      actor.roleCode === 'SUPER_ADMIN'
+        ? (dto.branchId ?? actor.branchId)
+        : actor.branchId;
+    if (!targetBranchId) {
+      throw new BadRequestException(
+        'Please select a center (branch) for this certificate template',
+      );
+    }
+    if (
+      actor.roleCode !== 'SUPER_ADMIN' &&
+      dto.branchId &&
+      dto.branchId !== actor.branchId
+    ) {
+      throw new ForbiddenException(
+        'Cannot manage certificate templates for another branch',
+      );
+    }
+
+    const templateUpload = files.templateFile?.[0];
+    const signatureUpload = files.signatureFile?.[0];
+
+    const validatedTemplate = templateUpload
+      ? validateCertificateImageUpload(templateUpload, 'Certificate format')
+      : null;
+    const validatedSignature = signatureUpload
+      ? validateCertificateImageUpload(signatureUpload, 'Signature')
+      : null;
+
+    const targetCourseId = dto.courseId?.trim() ? dto.courseId.trim() : null;
+
+    const result = await this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        const branch = await tx.branch.findFirst({
+          where: { id: targetBranchId, tenantId: actor.tenantId },
+          select: { id: true },
+        });
+        if (!branch) {
+          throw new NotFoundException('Center (branch) not found');
+        }
+
+        if (targetCourseId) {
+          const course = await tx.course.findFirst({
+            where: { id: targetCourseId, tenantId: actor.tenantId },
+            select: { id: true },
+          });
+          if (!course) {
+            throw new NotFoundException('Course not found');
+          }
+        }
+
+        const existing = await tx.certificateTemplateConfig.findFirst({
+          where: {
+            tenantId: actor.tenantId,
+            branchId: targetBranchId,
+            courseId: targetCourseId,
+          },
+        });
+
+        if (!existing && !validatedTemplate && !validatedSignature) {
+          throw new BadRequestException(
+            'Please upload a certificate format image and/or signature image',
+          );
+        }
+
+        let templateObjectKey = existing?.templateObjectKey ?? null;
+        let templateMimeType = existing?.templateMimeType ?? null;
+        let templateFileName = existing?.templateFileName ?? null;
+        const oldTemplateKey = existing?.templateObjectKey ?? null;
+
+        if (templateUpload && validatedTemplate) {
+          templateObjectKey = `certificates/templates/${actor.tenantId}/${targetBranchId}/${randomUUID()}.${validatedTemplate.ext}`;
+          await this.storage.uploadPrivateObject({
+            key: templateObjectKey,
+            body: templateUpload.buffer,
+            contentType: templateUpload.mimetype,
+          });
+          templateMimeType = templateUpload.mimetype;
+          templateFileName = validatedTemplate.sanitizedName;
+        }
+
+        let signatureObjectKey = existing?.signatureObjectKey ?? null;
+        let signatureMimeType = existing?.signatureMimeType ?? null;
+        let signatureFileName = existing?.signatureFileName ?? null;
+        const oldSignatureKey = existing?.signatureObjectKey ?? null;
+
+        if (signatureUpload && validatedSignature) {
+          signatureObjectKey = `certificates/signatures/${actor.tenantId}/${targetBranchId}/${randomUUID()}.${validatedSignature.ext}`;
+          await this.storage.uploadPrivateObject({
+            key: signatureObjectKey,
+            body: signatureUpload.buffer,
+            contentType: signatureUpload.mimetype,
+          });
+          signatureMimeType = signatureUpload.mimetype;
+          signatureFileName = validatedSignature.sanitizedName;
+        }
+
+        const saved = existing
+          ? await tx.certificateTemplateConfig.update({
+              where: { id: existing.id },
+              data: {
+                name: dto.name.trim(),
+                templateObjectKey,
+                templateMimeType,
+                templateFileName,
+                signatureObjectKey,
+                signatureMimeType,
+                signatureFileName,
+                signatoryName: dto.signatoryName?.trim() || null,
+                signatoryTitle: dto.signatoryTitle?.trim() || null,
+                isActive: true,
+                uploadedByUserId: actor.userId,
+              },
+              select: {
+                id: true,
+                branchId: true,
+                courseId: true,
+                name: true,
+                templateMimeType: true,
+                templateFileName: true,
+                signatureMimeType: true,
+                signatureFileName: true,
+                signatoryName: true,
+                signatoryTitle: true,
+                isActive: true,
+                updatedAt: true,
+                branch: { select: { id: true, code: true, name: true } },
+                course: { select: { id: true, code: true, name: true } },
+                uploadedBy: { select: { id: true, fullName: true } },
+              },
+            })
+          : await tx.certificateTemplateConfig.create({
+              data: {
+                tenantId: actor.tenantId,
+                branchId: targetBranchId,
+                courseId: targetCourseId,
+                name: dto.name.trim(),
+                templateObjectKey,
+                templateMimeType,
+                templateFileName,
+                signatureObjectKey,
+                signatureMimeType,
+                signatureFileName,
+                signatoryName: dto.signatoryName?.trim() || null,
+                signatoryTitle: dto.signatoryTitle?.trim() || null,
+                uploadedByUserId: actor.userId,
+              },
+              select: {
+                id: true,
+                branchId: true,
+                courseId: true,
+                name: true,
+                templateMimeType: true,
+                templateFileName: true,
+                signatureMimeType: true,
+                signatureFileName: true,
+                signatoryName: true,
+                signatoryTitle: true,
+                isActive: true,
+                updatedAt: true,
+                branch: { select: { id: true, code: true, name: true } },
+                course: { select: { id: true, code: true, name: true } },
+                uploadedBy: { select: { id: true, fullName: true } },
+              },
+            });
+
+        if (templateUpload && oldTemplateKey && oldTemplateKey !== templateObjectKey) {
+          await this.storage.deleteObject(oldTemplateKey);
+        }
+        if (signatureUpload && oldSignatureKey && oldSignatureKey !== signatureObjectKey) {
+          await this.storage.deleteObject(oldSignatureKey);
+        }
+
+        return {
+          ...saved,
+          hasTemplateImage: Boolean(templateObjectKey),
+          hasSignatureImage: Boolean(signatureObjectKey),
+        };
+      },
+    );
+
+    await this.recordAudit(actor, {
+      tenantId: actor.tenantId,
+      branchId: result.branchId,
+      actorUserId: actor.userId,
+      action: 'CERTIFICATE_TEMPLATE_UPSERTED',
+      resourceType: 'certificate_template_configs',
+      resourceId: result.id,
+      metadata: {
+        name: result.name,
+        courseId: result.courseId,
+        hasTemplateImage: result.hasTemplateImage,
+        hasSignatureImage: result.hasSignatureImage,
+      },
+      ipAddress,
+    });
+
+    return result;
+  }
+
+  async deleteTemplate(
+    actor: AuthenticatedUser,
+    templateId: string,
+    ipAddress?: string,
+  ) {
+    const deleted = await this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        const existing = await tx.certificateTemplateConfig.findFirst({
+          where: { id: templateId, tenantId: actor.tenantId },
+        });
+        if (!existing) {
+          throw new NotFoundException('Certificate template not found');
+        }
+        if (
+          actor.roleCode !== 'SUPER_ADMIN' &&
+          existing.branchId !== actor.branchId
+        ) {
+          throw new ForbiddenException(
+            'Cannot delete certificate template outside your branch',
+          );
+        }
+
+        await tx.certificateTemplateConfig.delete({
+          where: { id: existing.id },
+        });
+
+        if (existing.templateObjectKey) {
+          await this.storage.deleteObject(existing.templateObjectKey);
+        }
+        if (existing.signatureObjectKey) {
+          await this.storage.deleteObject(existing.signatureObjectKey);
+        }
+
+        return { id: existing.id, branchId: existing.branchId, name: existing.name };
+      },
+    );
+
+    await this.recordAudit(actor, {
+      tenantId: actor.tenantId,
+      branchId: deleted.branchId,
+      actorUserId: actor.userId,
+      action: 'CERTIFICATE_TEMPLATE_DELETED',
+      resourceType: 'certificate_template_configs',
+      resourceId: deleted.id,
+      metadata: { name: deleted.name },
+      ipAddress,
+    });
+
+    return { deleted: true, id: deleted.id };
+  }
+
+  async getTemplateAsset(
+    actor: AuthenticatedUser,
+    templateId: string,
+    kind: 'template' | 'signature',
+  ) {
+    return this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        const tpl = await tx.certificateTemplateConfig.findFirst({
+          where: { id: templateId, tenantId: actor.tenantId },
+        });
+        if (!tpl) {
+          throw new NotFoundException('Certificate template not found');
+        }
+        if (
+          actor.roleCode !== 'SUPER_ADMIN' &&
+          tpl.branchId !== actor.branchId
+        ) {
+          throw new ForbiddenException(
+            'Cannot access certificate template outside your branch',
+          );
+        }
+        const key =
+          kind === 'template' ? tpl.templateObjectKey : tpl.signatureObjectKey;
+        const mimeType =
+          kind === 'template' ? tpl.templateMimeType : tpl.signatureMimeType;
+        const filename =
+          kind === 'template' ? tpl.templateFileName : tpl.signatureFileName;
+
+        if (!key || !mimeType) {
+          throw new NotFoundException(`No ${kind} image uploaded for this template`);
+        }
+
+        const buffer = await this.storage.readPrivateObject(key);
+        return {
+          buffer,
+          mimeType,
+          filename: filename ?? `${kind}.png`,
+        };
+      },
+    );
+  }
+
+  async getCertificateAsset(
+    actor: AuthenticatedUser,
+    certificateId: string,
+    kind: 'template' | 'signature',
+  ) {
+    return this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        const cert = await tx.certificate.findFirst({
+          where: {
+            id: certificateId,
+            tenantId: actor.tenantId,
+            ...(actor.roleCode === 'STUDENT'
+              ? { studentUserId: actor.userId, status: { not: 'PENDING_APPROVAL' } }
+              : {}),
+          },
+          select: {
+            branchId: true,
+            templateConfig: true,
+          },
+        });
+        if (!cert || !cert.templateConfig) {
+          throw new NotFoundException('Certificate custom asset not found');
+        }
+        if (
+          actor.roleCode !== 'SUPER_ADMIN' &&
+          actor.roleCode !== 'STUDENT' &&
+          cert.branchId !== actor.branchId
+        ) {
+          throw new ForbiddenException(
+            'Cannot access certificate asset outside your branch',
+          );
+        }
+
+        const tpl = cert.templateConfig;
+        const key =
+          kind === 'template' ? tpl.templateObjectKey : tpl.signatureObjectKey;
+        const mimeType =
+          kind === 'template' ? tpl.templateMimeType : tpl.signatureMimeType;
+        const filename =
+          kind === 'template' ? tpl.templateFileName : tpl.signatureFileName;
+
+        if (!key || !mimeType) {
+          throw new NotFoundException(`No ${kind} image available for this certificate`);
+        }
+
+        const buffer = await this.storage.readPrivateObject(key);
+        return {
+          buffer,
+          mimeType,
+          filename: filename ?? `${kind}.png`,
         };
       },
     );

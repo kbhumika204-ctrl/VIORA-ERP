@@ -88,15 +88,47 @@ export interface ReminderScanResult {
 export type CertificateTemplateKey =
   | 'CLASSIC_FOREST'
   | 'ROYAL_GOLD'
-  | 'MODERN_EMERALD';
+  | 'MODERN_EMERALD'
+  | 'CUSTOM_UPLOAD';
 
 export type CertificateStatus = 'PENDING_APPROVAL' | 'ISSUED' | 'REVOKED';
+
+export interface CertificateTemplateConfigSummary {
+  id: string;
+  name: string;
+  hasTemplateImage: boolean;
+  hasSignatureImage: boolean;
+  signatoryName: string | null;
+  signatoryTitle: string | null;
+}
+
+export interface CertificateTemplateConfigRecord {
+  id: string;
+  branchId: string;
+  courseId: string | null;
+  name: string;
+  hasTemplateImage: boolean;
+  templateMimeType: string | null;
+  templateFileName: string | null;
+  hasSignatureImage: boolean;
+  signatureMimeType: string | null;
+  signatureFileName: string | null;
+  signatoryName: string | null;
+  signatoryTitle: string | null;
+  isActive: boolean;
+  updatedAt: string;
+  branch: { id: string; code: string; name: string };
+  course: { id: string; code: string; name: string } | null;
+  uploadedBy: { id: string; fullName: string };
+}
 
 export interface CertificateRecord {
   id: string;
   certificateNumber: string;
   verificationToken: string;
   templateKey: CertificateTemplateKey;
+  templateConfigId?: string | null;
+  templateConfig?: CertificateTemplateConfigSummary | null;
   status: CertificateStatus;
   title: string;
   grade: string | null;

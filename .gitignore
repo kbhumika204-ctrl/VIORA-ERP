@@ -18,6 +18,7 @@ out/
 *.key
 storage/
 uploads/
+.private-storage/
 
 # Generated Prisma client (regenerated on install/build)
 apps/api/src/generated/

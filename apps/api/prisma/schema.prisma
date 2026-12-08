@@ -206,10 +206,11 @@ model Tenant {
   batchTests               BatchTest[]
   testScores               TestScore[]
   assignmentSubmissions    AssignmentSubmission[]
-  certificates             Certificate[]
-  notifications            Notification[]
-  notificationDeliveries   NotificationDeliveryLog[]
-  notificationPreferences  NotificationPreference[]
+  certificates               Certificate[]
+  certificateTemplates       CertificateTemplateConfig[]
+  notifications              Notification[]
+  notificationDeliveries     NotificationDeliveryLog[]
+  notificationPreferences    NotificationPreference[]
 
   @@map("tenants")
 }
@@ -257,6 +258,7 @@ model Branch {
   testScores               TestScore[]
   assignmentSubmissions    AssignmentSubmission[]
   certificates             Certificate[]
+  certificateTemplates     CertificateTemplateConfig[]
   notifications            Notification[]
   notificationDeliveries   NotificationDeliveryLog[]
 
@@ -341,6 +343,7 @@ model User {
   issuedCertificates         Certificate[]             @relation("IssuedCertificates")
   approvedCertificates       Certificate[]             @relation("ApprovedCertificates")
   revokedCertificates        Certificate[]             @relation("RevokedCertificates")
+  uploadedCertTemplates      CertificateTemplateConfig[] @relation("UploadedCertificateTemplates")
   notifications              Notification[]            @relation("UserNotifications")
   notificationDeliveries     NotificationDeliveryLog[] @relation("UserNotificationDeliveries")
   notificationPreference     NotificationPreference?
@@ -415,7 +418,8 @@ model Course {
   batches    Batch[]
   inquiries    Inquiry[]
   admissions   Admission[]
-  certificates Certificate[]
+  certificates         Certificate[]
+  certificateTemplates CertificateTemplateConfig[]
 
   @@unique([tenantId, code])
   @@unique([tenantId, name])
@@ -1215,6 +1219,7 @@ model Certificate {
   issuedByUserId    String            @map("issued_by_user_id") @db.Uuid
   approvedByUserId  String?           @map("approved_by_user_id") @db.Uuid
   revokedByUserId   String?           @map("revoked_by_user_id") @db.Uuid
+  templateConfigId  String?           @map("template_config_id") @db.Uuid
   certificateNumber String            @map("certificate_number") @db.VarChar(64)
   verificationToken String            @unique @default(uuid(7)) @map("verification_token") @db.Uuid
   templateKey       String            @default("CLASSIC_FOREST") @map("template_key") @db.VarChar(32)
@@ -1234,7 +1239,8 @@ model Certificate {
   studentUser User   @relation("StudentCertificates", fields: [studentUserId], references: [id], onDelete: Cascade)
   issuedBy    User   @relation("IssuedCertificates", fields: [issuedByUserId], references: [id], onDelete: Restrict)
   approvedBy  User?  @relation("ApprovedCertificates", fields: [approvedByUserId], references: [id], onDelete: SetNull)
-  revokedBy   User?  @relation("RevokedCertificates", fields: [revokedByUserId], references: [id], onDelete: SetNull)
+  revokedBy      User?                      @relation("RevokedCertificates", fields: [revokedByUserId], references: [id], onDelete: SetNull)
+  templateConfig CertificateTemplateConfig? @relation(fields: [templateConfigId], references: [id], onDelete: SetNull)
 
   @@unique([tenantId, certificateNumber])
   @@unique([batchId, studentUserId])
@@ -1245,7 +1251,40 @@ model Certificate {
   @@index([studentUserId])
   @@index([issuedByUserId])
   @@index([status])
+  @@index([templateConfigId])
   @@map("certificates")
+}
+
+model CertificateTemplateConfig {
+  id                 String   @id @default(uuid(7)) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  branchId           String   @map("branch_id") @db.Uuid
+  courseId           String?  @map("course_id") @db.Uuid
+  name               String   @db.VarChar(120)
+  templateObjectKey  String?  @map("template_object_key") @db.VarChar(500)
+  templateMimeType   String?  @map("template_mime_type") @db.VarChar(80)
+  templateFileName   String?  @map("template_file_name") @db.VarChar(180)
+  signatureObjectKey String?  @map("signature_object_key") @db.VarChar(500)
+  signatureMimeType  String?  @map("signature_mime_type") @db.VarChar(80)
+  signatureFileName  String?  @map("signature_file_name") @db.VarChar(180)
+  signatoryName      String?  @map("signatory_name") @db.VarChar(120)
+  signatoryTitle     String?  @map("signatory_title") @db.VarChar(120)
+  isActive           Boolean  @default(true) @map("is_active")
+  uploadedByUserId   String   @map("uploaded_by_user_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch       Branch        @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  course       Course?       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  uploadedBy   User          @relation("UploadedCertificateTemplates", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  certificates Certificate[]
+
+  @@unique([branchId, courseId])
+  @@index([tenantId])
+  @@index([branchId])
+  @@index([courseId])
+  @@map("certificate_template_configs")
 }
 
 model Notification {

@@ -1,6 +1,8 @@
 import {
+  BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
@@ -8,8 +10,11 @@ import {
   Query,
   Req,
   Res,
+  UploadedFiles,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { PERMISSIONS } from '@erp/shared';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
@@ -22,6 +27,7 @@ import {
   CertificatesService,
   IssueCertificateDto,
   RevokeCertificateDto,
+  UpsertCertificateTemplateDto,
 } from './certificates.service';
 
 @ApiTags('Certificates')
@@ -38,6 +44,94 @@ export class CertificatesController {
   })
   verifyPublic(@Param('codeOrToken') codeOrToken: string) {
     return this.certificatesService.verifyPublicCertificate(codeOrToken);
+  }
+
+  @Get('templates')
+  @RequirePermissions(PERMISSIONS.CERTIFICATES_READ)
+  @ApiOperation({
+    summary: 'List center certificate formats & signature templates',
+  })
+  listTemplates(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.certificatesService.listTemplates(user, branchId);
+  }
+
+  @Post('templates')
+  @RequirePermissions(PERMISSIONS.CERTIFICATES_WRITE)
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [
+        { name: 'templateFile', maxCount: 1 },
+        { name: 'signatureFile', maxCount: 1 },
+      ],
+      { limits: { fileSize: 5 * 1024 * 1024 } },
+    ),
+  )
+  @ApiOperation({
+    summary:
+      'Upload or update center certificate format image and/or authorized signature',
+  })
+  upsertTemplate(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpsertCertificateTemplateDto,
+    @UploadedFiles()
+    files: {
+      templateFile?: Array<{
+        buffer: Buffer;
+        mimetype: string;
+        originalname: string;
+        size: number;
+      }>;
+      signatureFile?: Array<{
+        buffer: Buffer;
+        mimetype: string;
+        originalname: string;
+        size: number;
+      }>;
+    },
+    @Req() req: Request,
+  ) {
+    return this.certificatesService.upsertTemplate(
+      user,
+      dto,
+      files ?? {},
+      req.ip,
+    );
+  }
+
+  @Delete('templates/:id')
+  @RequirePermissions(PERMISSIONS.CERTIFICATES_WRITE)
+  @ApiOperation({ summary: 'Delete a center certificate template' })
+  deleteTemplate(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return this.certificatesService.deleteTemplate(user, id, req.ip);
+  }
+
+  @Get('templates/:id/asset/:kind')
+  @RequirePermissions(PERMISSIONS.CERTIFICATES_READ)
+  @ApiOperation({
+    summary: 'Stream center certificate template or signature image',
+  })
+  async streamTemplateAsset(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('kind') kind: string,
+    @Res() res: Response,
+  ) {
+    if (kind !== 'template' && kind !== 'signature') {
+      throw new BadRequestException('Asset kind must be template or signature');
+    }
+    const asset = await this.certificatesService.getTemplateAsset(user, id, kind);
+    res.setHeader('Content-Type', asset.mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(asset.buffer);
   }
 
   @Get('my')
@@ -63,6 +157,31 @@ export class CertificatesController {
     );
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(file.buffer);
+  }
+
+  @Get('my/:id/asset/:kind')
+  @RequirePermissions(PERMISSIONS.CERTIFICATES_READ_OWN)
+  @ApiOperation({
+    summary: 'Stream template or signature image for student certificate preview',
+  })
+  async streamMyCertificateAsset(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('kind') kind: string,
+    @Res() res: Response,
+  ) {
+    if (kind !== 'template' && kind !== 'signature') {
+      throw new BadRequestException('Asset kind must be template or signature');
+    }
+    const asset = await this.certificatesService.getCertificateAsset(
+      user,
+      id,
+      kind,
+    );
+    res.setHeader('Content-Type', asset.mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(asset.buffer);
   }
 
   @Get()
@@ -109,6 +228,31 @@ export class CertificatesController {
     @Req() req: Request,
   ) {
     return this.certificatesService.revokeCertificate(user, id, dto, req.ip);
+  }
+
+  @Get(':id/asset/:kind')
+  @RequirePermissions(PERMISSIONS.CERTIFICATES_READ)
+  @ApiOperation({
+    summary: 'Stream template or signature image for issued certificate preview (staff)',
+  })
+  async streamCertificateAsset(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('kind') kind: string,
+    @Res() res: Response,
+  ) {
+    if (kind !== 'template' && kind !== 'signature') {
+      throw new BadRequestException('Asset kind must be template or signature');
+    }
+    const asset = await this.certificatesService.getCertificateAsset(
+      user,
+      id,
+      kind,
+    );
+    res.setHeader('Content-Type', asset.mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(asset.buffer);
   }
 
   @Get(':id/pdf')
