@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: npm ci && npm run build --workspace=@erp/shared && npm run prisma:generate --workspace=@erp/api && npm run build --workspace=@erp/api
+    buildCommand: npm ci --include=dev && npm run build --workspace=@erp/shared && npm run prisma:generate --workspace=@erp/api && npm run build --workspace=@erp/api
     startCommand: npm run start --workspace=@erp/api
     healthCheckPath: /api/v1/health
     envVars:
