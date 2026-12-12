@@ -16,8 +16,8 @@ out/
 !.env.example
 *.pem
 *.key
-storage/
-uploads/
+/storage/
+/uploads/
 .private-storage/
 
 # Generated Prisma client (regenerated on install/build)
