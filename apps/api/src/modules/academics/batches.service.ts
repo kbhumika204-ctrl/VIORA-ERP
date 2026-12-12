@@ -4,8 +4,10 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
+import { LocalPrivateStorageAdapter } from '../../common/storage/local-private-storage.adapter';
 import { PrismaClient } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -45,6 +47,7 @@ const BATCH_SELECT = {
   facultyProfile: {
     select: {
       id: true,
+      userId: true,
       employeeCode: true,
       specialization: true,
       isMultiBranchApproved: true,
@@ -58,7 +61,12 @@ const BATCH_SELECT = {
 
 type TxClient = Pick<
   PrismaClient,
-  'facultyProfile' | 'facultyBranchAssignment' | 'batchEnrollment'
+  | 'facultyProfile'
+  | 'facultyBranchAssignment'
+  | 'batchEnrollment'
+  | 'admission'
+  | 'feeLedgerEntry'
+  | 'notification'
 >;
 
 @Injectable()
@@ -66,10 +74,24 @@ export class BatchesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    @Optional() private readonly storage?: LocalPrivateStorageAdapter,
   ) {}
 
   async list(actor: AuthenticatedUser, query?: ListBatchesQueryDto) {
     const search = query?.search?.trim();
+    if (
+      actor.roleCode !== 'SUPER_ADMIN' &&
+      query?.branchId &&
+      query.branchId !== actor.branchId
+    ) {
+      throw new ForbiddenException(
+        'Cannot inspect batches outside your permitted branch',
+      );
+    }
+    const scopedBranchId =
+      actor.roleCode === 'SUPER_ADMIN'
+        ? query?.branchId
+        : (actor.branchId ?? undefined);
 
     return this.prisma.withRlsContext(
       {
@@ -82,7 +104,10 @@ export class BatchesService {
         const batches = await tx.batch.findMany({
           where: {
             tenantId: actor.tenantId,
-            ...(query?.branchId ? { branchId: query.branchId } : {}),
+            ...(scopedBranchId ? { branchId: scopedBranchId } : {}),
+            ...(actor.roleCode === 'FACULTY'
+              ? { facultyProfile: { userId: actor.userId } }
+              : {}),
             ...(query?.courseId ? { courseId: query.courseId } : {}),
             ...(query?.facultyProfileId
               ? { facultyProfileId: query.facultyProfileId }
@@ -157,6 +182,10 @@ export class BatchesService {
                     fullName: true,
                     email: true,
                     phone: true,
+                    fatherName: true,
+                    motherName: true,
+                    parentPhone: true,
+                    photoObjectKey: true,
                     status: true,
                   },
                 },
@@ -167,18 +196,181 @@ export class BatchesService {
         if (!batch) {
           throw new NotFoundException('Batch not found');
         }
+        if (
+          actor.roleCode !== 'SUPER_ADMIN' &&
+          batch.branchId !== actor.branchId
+        ) {
+          throw new ForbiddenException(
+            'Cannot inspect batch outside your permitted branch',
+          );
+        }
+        if (
+          actor.roleCode === 'FACULTY' &&
+          batch.facultyProfile?.userId !== actor.userId
+        ) {
+          throw new ForbiddenException(
+            'Faculty can only view students in batches assigned to them',
+          );
+        }
         return {
           ...batch,
           course: {
             ...batch.course,
             defaultFee: Number(batch.course.defaultFee),
           },
-          enrollments: batch.enrollments.map((e) => ({
-            ...e,
-            feeAgreed: Number(e.feeAgreed),
-            feePaid: Number(e.feePaid),
-          })),
+          enrollments: batch.enrollments.map(({ studentUser, ...e }) => {
+            const { photoObjectKey, ...studentRest } = studentUser;
+            return {
+              ...e,
+              feeAgreed: Number(e.feeAgreed),
+              feePaid: Number(e.feePaid),
+              studentUser: {
+                ...studentRest,
+                hasPhoto: Boolean(photoObjectKey),
+              },
+            };
+          }),
         };
+      },
+    );
+  }
+
+  async listAssignedStudents(actor: AuthenticatedUser, branchId?: string) {
+    if (
+      actor.roleCode !== 'SUPER_ADMIN' &&
+      branchId &&
+      branchId !== actor.branchId
+    ) {
+      throw new ForbiddenException(
+        'Cannot inspect students outside your permitted branch',
+      );
+    }
+    const scopedBranchId =
+      actor.roleCode === 'SUPER_ADMIN'
+        ? branchId
+        : (actor.branchId ?? undefined);
+
+    return this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        const enrollments = await tx.batchEnrollment.findMany({
+          where: {
+            tenantId: actor.tenantId,
+            ...(scopedBranchId ? { branchId: scopedBranchId } : {}),
+            status: { in: ['ACTIVE', 'COMPLETED'] },
+            ...(actor.roleCode === 'FACULTY'
+              ? { batch: { facultyProfile: { userId: actor.userId } } }
+              : {}),
+          },
+          orderBy: { enrolledAt: 'desc' },
+          select: {
+            id: true,
+            enrollmentNumber: true,
+            enrolledAt: true,
+            status: true,
+            batch: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                course: { select: { id: true, code: true, name: true } },
+              },
+            },
+            studentUser: {
+              select: {
+                id: true,
+                tenantId: true,
+                branchId: true,
+                roleId: true,
+                email: true,
+                fullName: true,
+                phone: true,
+                fatherName: true,
+                motherName: true,
+                parentPhone: true,
+                photoObjectKey: true,
+                status: true,
+                lastLoginAt: true,
+                createdAt: true,
+                branch: { select: { id: true, code: true, name: true } },
+              },
+            },
+          },
+        });
+
+        return enrollments.map((e) => {
+          const { photoObjectKey, ...stu } = e.studentUser;
+          return {
+            ...stu,
+            hasPhoto: Boolean(photoObjectKey),
+            enrollmentId: e.id,
+            enrollmentNumber: e.enrollmentNumber,
+            enrollmentStatus: e.status,
+            batch: e.batch,
+          };
+        });
+      },
+    );
+  }
+
+  async getStudentPhoto(actor: AuthenticatedUser, studentUserId: string) {
+    const storage = this.storage;
+    if (!storage) {
+      throw new NotFoundException('Photo storage adapter not available');
+    }
+    return this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        if (actor.roleCode === 'FACULTY') {
+          const assigned = await tx.batchEnrollment.findFirst({
+            where: {
+              tenantId: actor.tenantId,
+              studentUserId,
+              ...(actor.branchId ? { branchId: actor.branchId } : {}),
+              status: { in: ['ACTIVE', 'COMPLETED'] },
+              batch: { facultyProfile: { userId: actor.userId } },
+            },
+            select: { id: true },
+          });
+          if (!assigned) {
+            throw new ForbiddenException(
+              'Faculty can only view photos of students enrolled in their assigned batches',
+            );
+          }
+        }
+
+        const student = await tx.user.findFirst({
+          where: { id: studentUserId, tenantId: actor.tenantId },
+          select: { branchId: true, photoObjectKey: true, photoMimeType: true },
+        });
+        if (!student) {
+          throw new NotFoundException('Student not found');
+        }
+        if (
+          actor.roleCode !== 'SUPER_ADMIN' &&
+          student.branchId !== actor.branchId
+        ) {
+          throw new ForbiddenException(
+            'Cannot access student photo outside your branch',
+          );
+        }
+        if (!student.photoObjectKey || !student.photoMimeType) {
+          throw new NotFoundException('Student has not uploaded a photo');
+        }
+        const buffer = await storage.readPrivateObject(
+          student.photoObjectKey,
+        );
+        return { buffer, mimeType: student.photoMimeType };
       },
     );
   }
@@ -447,10 +639,12 @@ export class BatchesService {
           select: {
             id: true,
             branchId: true,
+            courseId: true,
             code: true,
             capacity: true,
             status: true,
-            course: { select: { defaultFee: true } },
+            branch: { select: { code: true } },
+            course: { select: { id: true, code: true, defaultFee: true } },
           },
         });
         if (!batch) {
@@ -479,6 +673,9 @@ export class BatchesService {
           select: {
             id: true,
             branchId: true,
+            fullName: true,
+            email: true,
+            phone: true,
             role: { select: { code: true } },
           },
         });
@@ -580,6 +777,23 @@ export class BatchesService {
               select: { id: true, fullName: true, email: true, phone: true },
             },
           },
+        });
+
+        await this.ensureAdmissionAndFeePlanForEnrollment(tx, {
+          tenantId: actor.tenantId,
+          branchId: batch.branchId,
+          branchCode: batch.branch.code,
+          courseId: batch.courseId,
+          courseCode: batch.course.code,
+          batchId: batch.id,
+          batchEnrollmentId: created.id,
+          studentUserId: student.id,
+          studentName: student.fullName,
+          studentEmail: student.email,
+          studentPhone: student.phone,
+          actorUserId: actor.userId,
+          feeAgreed: resolvedFeeAgreed,
+          feePaid,
         });
 
         await this.auditService.recordWithClient(tx, {
@@ -896,11 +1110,15 @@ export class BatchesService {
           select: {
             id: true,
             branchId: true,
+            courseId: true,
             code: true,
             name: true,
             capacity: true,
             status: true,
-            course: { select: { defaultFee: true, name: true } },
+            branch: { select: { code: true } },
+            course: {
+              select: { id: true, code: true, defaultFee: true, name: true },
+            },
           },
         });
         if (!batch) {
@@ -942,6 +1160,11 @@ export class BatchesService {
           );
         }
 
+        const studentUser = await tx.user.findFirst({
+          where: { id: actor.userId, tenantId: actor.tenantId },
+          select: { fullName: true, email: true, phone: true },
+        });
+
         const enrollmentNumber = `ENR-${batch.code.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
         const created = await tx.batchEnrollment.create({
           data: {
@@ -954,6 +1177,23 @@ export class BatchesService {
             feeAgreed: batch.course.defaultFee,
             feePaid: 0,
           },
+        });
+
+        await this.ensureAdmissionAndFeePlanForEnrollment(tx, {
+          tenantId: actor.tenantId,
+          branchId: batch.branchId,
+          branchCode: batch.branch.code,
+          courseId: batch.courseId,
+          courseCode: batch.course.code,
+          batchId: batch.id,
+          batchEnrollmentId: created.id,
+          studentUserId: actor.userId,
+          studentName: studentUser?.fullName ?? 'Student',
+          studentEmail: studentUser?.email ?? null,
+          studentPhone: studentUser?.phone ?? null,
+          actorUserId: actor.userId,
+          feeAgreed: Number(batch.course.defaultFee),
+          feePaid: 0,
         });
 
         await this.auditService.recordWithClient(tx, {
@@ -1020,6 +1260,151 @@ export class BatchesService {
       throw new BadRequestException(
         'Selected faculty is not assigned to this branch',
       );
+    }
+  }
+
+  private async ensureAdmissionAndFeePlanForEnrollment(
+    tx: TxClient,
+    input: {
+      tenantId: string;
+      branchId: string;
+      branchCode: string;
+      courseId: string;
+      courseCode: string;
+      batchId: string;
+      batchEnrollmentId: string;
+      studentUserId: string;
+      studentName: string;
+      studentEmail: string | null;
+      studentPhone: string | null;
+      actorUserId: string;
+      feeAgreed: number;
+      feePaid: number;
+    },
+  ) {
+    const existingAdmission = await tx.admission.findFirst({
+      where: {
+        tenantId: input.tenantId,
+        OR: [
+          { batchEnrollmentId: input.batchEnrollmentId },
+          {
+            batchId: input.batchId,
+            studentUserId: input.studentUserId,
+            status: { not: 'CANCELLED' },
+          },
+        ],
+      },
+      select: { id: true },
+    });
+    if (existingAdmission) return;
+
+    const totalCents = Math.max(0, Math.round(input.feeAgreed * 100));
+    const paidCents = Math.min(
+      totalCents,
+      Math.max(0, Math.round(input.feePaid * 100)),
+    );
+    const instStatus =
+      paidCents >= totalCents && totalCents > 0
+        ? ('PAID' as const)
+        : paidCents > 0
+          ? ('PARTIAL' as const)
+          : ('PENDING' as const);
+
+    const suffix = `${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 1000)
+      .toString(36)
+      .toUpperCase()}`;
+    const admissionNumber = `ADM-${input.branchCode.slice(0, 6).toUpperCase()}-${suffix}`;
+    const today = new Date();
+
+    const admission = await tx.admission.create({
+      data: {
+        tenantId: input.tenantId,
+        branchId: input.branchId,
+        studentUserId: input.studentUserId,
+        courseId: input.courseId,
+        batchId: input.batchId,
+        batchEnrollmentId: input.batchEnrollmentId,
+        counselorUserId: input.actorUserId,
+        admissionNumber,
+        admissionDate: today,
+        status: 'CONFIRMED',
+        studentName: input.studentName,
+        phone: input.studentPhone || 'N/A',
+        email: input.studentEmail || 'N/A',
+        tuitionFee: input.feeAgreed,
+        registrationFee: 0,
+        discountAmount: 0,
+        netFeeTotal: input.feeAgreed,
+        upfrontPaid: input.feePaid,
+        installmentCount: 1,
+        installments: {
+          create: [
+            {
+              tenantId: input.tenantId,
+              branchId: input.branchId,
+              installmentNumber: 1,
+              title: 'Course Fee - Installment 1',
+              dueDate: today,
+              amount: Number((totalCents / 100).toFixed(2)),
+              paidAmount: Number((paidCents / 100).toFixed(2)),
+              amountPaise: BigInt(totalCents),
+              paidAmountPaise: BigInt(paidCents),
+              status: instStatus,
+              paidAt: paidCents > 0 ? today : null,
+            },
+          ],
+        },
+      },
+      select: { id: true },
+    });
+
+    await tx.feeLedgerEntry.create({
+      data: {
+        tenantId: input.tenantId,
+        branchId: input.branchId,
+        admissionId: admission.id,
+        createdByUserId: input.actorUserId,
+        entryType: 'FEE_ASSESSED',
+        direction: 'DEBIT',
+        amountPaise: BigInt(totalCents),
+        runningBalancePaise: BigInt(totalCents),
+        description: `Course fee assessed for ${input.courseCode} (${admissionNumber})`,
+        referenceCode: admissionNumber,
+      },
+    });
+
+    if (paidCents > 0) {
+      await tx.feeLedgerEntry.create({
+        data: {
+          tenantId: input.tenantId,
+          branchId: input.branchId,
+          admissionId: admission.id,
+          createdByUserId: input.actorUserId,
+          entryType: 'PAYMENT_CREDIT',
+          direction: 'CREDIT',
+          amountPaise: BigInt(paidCents),
+          runningBalancePaise: BigInt(totalCents - paidCents),
+          description: `Upfront enrollment payment recorded (${admissionNumber})`,
+          referenceCode: admissionNumber,
+        },
+      });
+    }
+
+    const dueCents = totalCents - paidCents;
+    if (dueCents > 0) {
+      const dueRupees = (dueCents / 100).toLocaleString('en-IN');
+      await tx.notification.create({
+        data: {
+          tenantId: input.tenantId,
+          branchId: input.branchId,
+          userId: input.studentUserId,
+          type: 'FEE_DUE_REMINDER',
+          title: `Course Fee Due: ₹${dueRupees}`,
+          message: `Your enrollment in ${input.courseCode} (${admissionNumber}) has a balance due of ₹${dueRupees}. Pay online in Student Portal to receive your receipt PDF.`,
+          actionNav: 'student_portal',
+          dedupKey: `enroll-feedue:${admission.id}`,
+        },
+      });
     }
   }
 }

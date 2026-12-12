@@ -1,20 +1,35 @@
 import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from 'node:crypto';
+import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
+import { AppEnv } from '../../config/env.schema';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService, RecordAuditEntry } from '../audit/audit.service';
 import {
   ApprovalDecisionDto,
   CreateCustomInstallmentDto,
   CreateDiscountRequestDto,
+  CreateRazorpayOrderDto,
   CreateReversalDto,
   ListFeesQueryDto,
   RecordPaymentDto,
+  StudentPayFeeDto,
+  UpdateRazorpayConfigDto,
+  VerifyRazorpayPaymentDto,
 } from './dto/fees.dto';
 import { buildFeeReceiptPdf } from './receipt-pdf.util';
 
@@ -40,6 +55,7 @@ export class FeesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    @Optional() private readonly config?: ConfigService<AppEnv, true>,
   ) {}
 
   private async recordAudit(actor: AuthenticatedUser, entry: RecordAuditEntry) {
@@ -2037,5 +2053,529 @@ export class FeesService {
         }));
       },
     );
+  }
+
+  async recordStudentSelfPayment(
+    actor: AuthenticatedUser,
+    dto: StudentPayFeeDto,
+    ipAddress?: string,
+  ) {
+    const paymentPaise = BigInt(dto.amountPaise);
+    if (paymentPaise <= 0n) {
+      throw new BadRequestException('Payment amount must be positive');
+    }
+
+    const channel = dto.paymentChannel ?? 'UPI';
+    const txRef =
+      dto.transactionReference?.trim() ||
+      `${channel}-${Date.now().toString(36).toUpperCase()}`;
+
+    const result = await this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        if (dto.idempotencyKey?.trim()) {
+          const existing = await tx.feePayment.findUnique({
+            where: {
+              tenantId_idempotencyKey: {
+                tenantId: actor.tenantId,
+                idempotencyKey: dto.idempotencyKey.trim(),
+              },
+            },
+            include: { receipt: true },
+          });
+          if (existing) {
+            const { receipt: existingReceipt, ...paymentFields } = existing;
+            return {
+              duplicate: true,
+              payment: {
+                ...paymentFields,
+                amountPaise: Number(paymentFields.amountPaise),
+                amountRupees: paiseToRupeesNumber(paymentFields.amountPaise),
+              },
+              receipt: existingReceipt
+                ? {
+                    ...existingReceipt,
+                    amountPaise: Number(existingReceipt.amountPaise),
+                    amountRupees: paiseToRupeesNumber(
+                      existingReceipt.amountPaise,
+                    ),
+                  }
+                : null,
+            };
+          }
+        }
+
+        const admission = await tx.admission.findFirst({
+          where: { id: dto.admissionId, tenantId: actor.tenantId },
+          select: {
+            id: true,
+            branchId: true,
+            studentUserId: true,
+            admissionNumber: true,
+            status: true,
+            batchEnrollmentId: true,
+            branch: { select: { id: true, code: true, name: true } },
+          },
+        });
+        if (!admission) {
+          throw new NotFoundException('Admission not found');
+        }
+        if (admission.studentUserId !== actor.userId) {
+          throw new ForbiddenException(
+            'You can only pay fees for your own enrollments',
+          );
+        }
+        if (admission.status === 'CANCELLED') {
+          throw new BadRequestException(
+            'Cannot pay fees for a cancelled enrollment',
+          );
+        }
+
+        const lockedRows = await tx.$queryRaw<
+          Array<{
+            id: string;
+            title: string;
+            amount_paise: bigint;
+            paid_amount_paise: bigint;
+            status: string;
+          }>
+        >`
+          SELECT id, title, amount_paise, paid_amount_paise, status::text
+          FROM fee_installments
+          WHERE id = ${dto.installmentId}::uuid
+            AND admission_id = ${admission.id}::uuid
+            AND tenant_id = ${actor.tenantId}::uuid
+          FOR UPDATE
+        `;
+        const inst = lockedRows[0];
+        if (!inst) {
+          throw new NotFoundException('Installment not found');
+        }
+        if (inst.status === 'WAIVED') {
+          throw new BadRequestException('Cannot pay a waived installment');
+        }
+        const remainingPaise =
+          BigInt(inst.amount_paise) - BigInt(inst.paid_amount_paise);
+        if (paymentPaise > remainingPaise) {
+          throw new BadRequestException(
+            `Payment (${paiseToRupeesNumber(paymentPaise)}) exceeds remaining balance (${paiseToRupeesNumber(remainingPaise)})`,
+          );
+        }
+
+        const paymentDate = new Date();
+        const payment = await tx.feePayment.create({
+          data: {
+            tenantId: actor.tenantId,
+            branchId: admission.branchId,
+            admissionId: admission.id,
+            installmentId: inst.id,
+            studentUserId: admission.studentUserId,
+            recordedByUserId: actor.userId,
+            approvedByUserId: actor.userId,
+            amountPaise: paymentPaise,
+            paymentMethod: 'BANK_TRANSFER',
+            transactionReference: txRef,
+            paymentDate,
+            approvalStatus: 'APPROVED',
+            idempotencyKey: dto.idempotencyKey?.trim() || null,
+            notes: `Student portal ${channel} payment`,
+            approvedAt: paymentDate,
+          },
+        });
+
+        const receipt = await this.issueReceiptAndCreditInstallment(tx, {
+          actor,
+          paymentId: payment.id,
+          admissionId: admission.id,
+          installmentId: inst.id,
+          studentUserId: admission.studentUserId,
+          branchId: admission.branchId,
+          branchCode: admission.branch.code,
+          admissionNumber: admission.admissionNumber,
+          installmentTitle: inst.title,
+          paymentMethod: 'BANK_TRANSFER',
+          transactionReference: txRef,
+          paymentDate,
+          amountPaise: paymentPaise,
+          batchEnrollmentId: admission.batchEnrollmentId,
+        });
+
+        return {
+          duplicate: false,
+          payment: {
+            ...payment,
+            amountPaise: Number(payment.amountPaise),
+            amountRupees: paiseToRupeesNumber(payment.amountPaise),
+          },
+          receipt,
+        };
+      },
+    );
+
+    if (!result.duplicate) {
+      await this.recordAudit(actor, {
+        tenantId: actor.tenantId,
+        branchId: result.payment.branchId,
+        actorUserId: actor.userId,
+        action: 'STUDENT_SELF_PAYMENT_RECORDED',
+        resourceType: 'fee_payments',
+        resourceId: result.payment.id,
+        metadata: {
+          amountPaise: result.payment.amountPaise,
+          channel,
+          transactionReference: txRef,
+          receiptNumber: result.receipt?.receiptNumber ?? null,
+        },
+        ipAddress,
+      });
+    }
+
+    return result;
+  }
+
+  async createRazorpayOrder(
+    actor: AuthenticatedUser,
+    dto: CreateRazorpayOrderDto,
+  ) {
+    const paymentPaise = BigInt(dto.amountPaise);
+    if (paymentPaise < 100n) {
+      throw new BadRequestException('Minimum Razorpay payment is ₹1.00 (100 paise)');
+    }
+
+    const details = await this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        const admission = await tx.admission.findFirst({
+          where: { id: dto.admissionId, tenantId: actor.tenantId },
+          select: {
+            id: true,
+            studentUserId: true,
+            admissionNumber: true,
+            studentName: true,
+            email: true,
+            phone: true,
+            status: true,
+            course: { select: { name: true } },
+          },
+        });
+        if (!admission) throw new NotFoundException('Admission not found');
+        if (
+          actor.roleCode === 'STUDENT' &&
+          admission.studentUserId !== actor.userId
+        ) {
+          throw new ForbiddenException('Cannot pay fees for another student');
+        }
+        if (admission.status === 'CANCELLED') {
+          throw new BadRequestException('Admission is cancelled');
+        }
+        const inst = await tx.feeInstallment.findFirst({
+          where: {
+            id: dto.installmentId,
+            admissionId: admission.id,
+            tenantId: actor.tenantId,
+          },
+          select: { id: true, title: true, amountPaise: true, paidAmountPaise: true },
+        });
+        if (!inst) throw new NotFoundException('Installment not found');
+        const remaining = inst.amountPaise - inst.paidAmountPaise;
+        if (paymentPaise > remaining) {
+          throw new BadRequestException(
+            `Amount exceeds remaining balance (₹${paiseToRupeesNumber(remaining)})`,
+          );
+        }
+        return { admission, inst };
+      },
+    );
+
+    const tenantCreds = await this.resolveTenantRazorpayCredentials(actor.tenantId);
+    const keyId = tenantCreds.keyId;
+    const keySecret = tenantCreds.keySecret;
+
+    if (keyId && keySecret) {
+      const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+      const res = await fetch('https://api.razorpay.com/v1/orders', {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${auth}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          amount: dto.amountPaise,
+          currency: 'INR',
+          receipt: details.admission.admissionNumber.slice(0, 40),
+          notes: {
+            tenantId: actor.tenantId,
+            admissionId: dto.admissionId,
+            installmentId: dto.installmentId,
+            studentUserId: details.admission.studentUserId,
+          },
+        }),
+      });
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new BadRequestException(`Razorpay order creation failed: ${errText}`);
+      }
+      const order = (await res.json()) as { id: string; amount: number; currency: string };
+      return {
+        mode: 'LIVE' as const,
+        keyId,
+        orderId: order.id,
+        amountPaise: order.amount,
+        currency: order.currency,
+        courseName: details.admission.course.name,
+        installmentTitle: details.inst.title,
+        studentName: details.admission.studentName,
+        studentEmail: details.admission.email,
+        studentPhone: details.admission.phone,
+      };
+    }
+
+    return {
+      mode: 'SANDBOX_DEMO' as const,
+      keyId: 'rzp_test_demo',
+      orderId: `order_demo_${Date.now().toString(36)}`,
+      amountPaise: dto.amountPaise,
+      currency: 'INR',
+      courseName: details.admission.course.name,
+      installmentTitle: details.inst.title,
+      studentName: details.admission.studentName,
+      studentEmail: details.admission.email,
+      studentPhone: details.admission.phone,
+    };
+  }
+
+  async verifyRazorpayPayment(
+    actor: AuthenticatedUser,
+    dto: VerifyRazorpayPaymentDto,
+    ipAddress?: string,
+  ) {
+    const tenantCreds = await this.resolveTenantRazorpayCredentials(actor.tenantId);
+    const keySecret = tenantCreds.keySecret;
+
+    if (keySecret) {
+      const expected = createHmac('sha256', keySecret)
+        .update(`${dto.razorpayOrderId}|${dto.razorpayPaymentId}`)
+        .digest('hex');
+      const a = Buffer.from(expected, 'utf8');
+      const b = Buffer.from(dto.razorpaySignature, 'utf8');
+      if (a.length !== b.length || !timingSafeEqual(a, b)) {
+        throw new BadRequestException('Invalid Razorpay payment signature');
+      }
+    } else if (
+      !dto.razorpayOrderId.startsWith('order_demo_') ||
+      !dto.razorpayPaymentId.startsWith('pay_demo_')
+    ) {
+      throw new BadRequestException(
+        'Razorpay live keys are not configured on this server',
+      );
+    }
+
+    return this.recordStudentSelfPayment(
+      actor,
+      {
+        admissionId: dto.admissionId,
+        installmentId: dto.installmentId,
+        amountPaise: dto.amountPaise,
+        paymentChannel: 'UPI',
+        transactionReference: dto.razorpayPaymentId,
+        idempotencyKey: `rzp:${dto.razorpayPaymentId}`,
+      },
+      ipAddress,
+    );
+  }
+
+  verifyRazorpayWebhookSignature(rawBody: string, signature?: string): boolean {
+    const secret = this.config?.get('RAZORPAY_WEBHOOK_SECRET', { infer: true });
+    if (!secret || !signature) return false;
+    const expected = createHmac('sha256', secret).update(rawBody).digest('hex');
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(signature, 'utf8');
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  private getEncryptionKey(): Buffer {
+    const raw =
+      this.config?.get('JWT_ACCESS_SECRET', { infer: true }) ||
+      this.config?.get('BOOTSTRAP_SECRET', { infer: true }) ||
+      'viora-erp-local-dev-encryption-key';
+    return createHash('sha256').update(raw).digest();
+  }
+
+  private encryptSecret(plaintext: string): string {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', this.getEncryptionKey(), iv);
+    const enc = Buffer.concat([
+      cipher.update(plaintext, 'utf8'),
+      cipher.final(),
+    ]);
+    const tag = cipher.getAuthTag();
+    return `${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+  }
+
+  private decryptSecret(payload: string): string | null {
+    try {
+      const [ivHex, tagHex, encHex] = payload.split(':');
+      if (!ivHex || !tagHex || !encHex) return null;
+      const decipher = createDecipheriv(
+        'aes-256-gcm',
+        this.getEncryptionKey(),
+        Buffer.from(ivHex, 'hex'),
+      );
+      decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+      const dec = Buffer.concat([
+        decipher.update(Buffer.from(encHex, 'hex')),
+        decipher.final(),
+      ]);
+      return dec.toString('utf8');
+    } catch {
+      return null;
+    }
+  }
+
+  private async resolveTenantRazorpayCredentials(tenantId: string): Promise<{
+    keyId: string | undefined;
+    keySecret: string | undefined;
+  }> {
+    const tenant = await this.prisma.getClient().tenant.findUnique({
+      where: { id: tenantId },
+      select: { razorpayKeyId: true, razorpayKeySecretEnc: true },
+    });
+    if (tenant?.razorpayKeyId && tenant.razorpayKeySecretEnc) {
+      const decrypted = this.decryptSecret(tenant.razorpayKeySecretEnc);
+      if (decrypted) {
+        return { keyId: tenant.razorpayKeyId, keySecret: decrypted };
+      }
+    }
+    return {
+      keyId: this.config?.get('RAZORPAY_KEY_ID', { infer: true }),
+      keySecret: this.config?.get('RAZORPAY_KEY_SECRET', { infer: true }),
+    };
+  }
+
+  async getRazorpayConfig(actor: AuthenticatedUser) {
+    if (actor.roleCode !== 'SUPER_ADMIN') {
+      throw new ForbiddenException(
+        'Only Super Admin can view payment gateway configuration',
+      );
+    }
+    const tenant = await this.prisma.getClient().tenant.findUnique({
+      where: { id: actor.tenantId },
+      select: {
+        razorpayKeyId: true,
+        razorpayKeySecretEnc: true,
+        razorpayWebhookSecretEnc: true,
+        razorpayAccountLabel: true,
+      },
+    });
+    const envKeyId = this.config?.get('RAZORPAY_KEY_ID', { infer: true });
+    const envSecret = this.config?.get('RAZORPAY_KEY_SECRET', { infer: true });
+
+    const activeKeyId = tenant?.razorpayKeyId || (envSecret ? envKeyId : null);
+    const maskKey = (k?: string | null) =>
+      k && k.length > 10 ? `${k.slice(0, 9)}••••${k.slice(-4)}` : k ?? null;
+
+    const mode = tenant?.razorpayKeyId
+      ? tenant.razorpayKeyId.startsWith('rzp_live_')
+        ? 'LIVE_TENANT'
+        : 'TEST_TENANT'
+      : envKeyId && envSecret
+        ? 'ENV_CONFIGURED'
+        : 'SANDBOX_DEMO';
+
+    return {
+      configured: Boolean(tenant?.razorpayKeyId && tenant.razorpayKeySecretEnc),
+      mode,
+      maskedKeyId: maskKey(activeKeyId),
+      hasWebhookSecret: Boolean(tenant?.razorpayWebhookSecretEnc),
+      accountLabel: tenant?.razorpayAccountLabel ?? null,
+    };
+  }
+
+  async updateRazorpayConfig(
+    actor: AuthenticatedUser,
+    dto: UpdateRazorpayConfigDto,
+    ipAddress?: string,
+  ) {
+    if (actor.roleCode !== 'SUPER_ADMIN') {
+      throw new ForbiddenException(
+        'Only Super Admin can connect or update Razorpay keys',
+      );
+    }
+    const keyId = dto.keyId.trim();
+    if (!/^rzp_(test|live)_[A-Za-z0-9]+$/.test(keyId)) {
+      throw new BadRequestException(
+        'Razorpay Key ID must start with "rzp_test_" or "rzp_live_"',
+      );
+    }
+
+    const keySecretEnc = this.encryptSecret(dto.keySecret.trim());
+    const webhookSecretEnc = dto.webhookSecret?.trim()
+      ? this.encryptSecret(dto.webhookSecret.trim())
+      : null;
+
+    await this.prisma.getClient().tenant.update({
+      where: { id: actor.tenantId },
+      data: {
+        razorpayKeyId: keyId,
+        razorpayKeySecretEnc: keySecretEnc,
+        ...(webhookSecretEnc ? { razorpayWebhookSecretEnc: webhookSecretEnc } : {}),
+        razorpayAccountLabel: dto.accountLabel?.trim() || null,
+      },
+    });
+
+    await this.recordAudit(actor, {
+      tenantId: actor.tenantId,
+      branchId: actor.branchId,
+      actorUserId: actor.userId,
+      action: 'RAZORPAY_CONFIG_UPDATED',
+      resourceType: 'tenants',
+      resourceId: actor.tenantId,
+      metadata: {
+        mode: keyId.startsWith('rzp_live_') ? 'LIVE' : 'TEST',
+        accountLabel: dto.accountLabel?.trim() || null,
+      },
+      ipAddress,
+    });
+
+    return this.getRazorpayConfig(actor);
+  }
+
+  async disconnectRazorpayConfig(actor: AuthenticatedUser, ipAddress?: string) {
+    if (actor.roleCode !== 'SUPER_ADMIN') {
+      throw new ForbiddenException(
+        'Only Super Admin can disconnect Razorpay configuration',
+      );
+    }
+    await this.prisma.getClient().tenant.update({
+      where: { id: actor.tenantId },
+      data: {
+        razorpayKeyId: null,
+        razorpayKeySecretEnc: null,
+        razorpayWebhookSecretEnc: null,
+        razorpayAccountLabel: null,
+      },
+    });
+
+    await this.recordAudit(actor, {
+      tenantId: actor.tenantId,
+      branchId: actor.branchId,
+      actorUserId: actor.userId,
+      action: 'RAZORPAY_CONFIG_DISCONNECTED',
+      resourceType: 'tenants',
+      resourceId: actor.tenantId,
+      ipAddress,
+    });
+
+    return this.getRazorpayConfig(actor);
   }
 }

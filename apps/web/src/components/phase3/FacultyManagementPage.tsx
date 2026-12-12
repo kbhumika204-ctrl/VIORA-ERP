@@ -450,7 +450,7 @@ export function FacultyManagementPage() {
         actions={
           <DimensionalButton variant="purple" size="sm" onClick={openCreateForm}>
             <Plus className="h-4 w-4" aria-hidden="true" />
-            Add Faculty
+            Create Faculty Account
           </DimensionalButton>
         }
       />

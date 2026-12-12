@@ -24,6 +24,7 @@ import {
   SelectInput,
   TextInput,
 } from '@/components/ui';
+import { rawBlobRequest } from '@/lib/api-client';
 import { hasPermission } from '@/lib/utils';
 import { useAuth } from '@/providers/AuthProvider';
 import { useToast } from '@/providers/ToastProvider';
@@ -39,10 +40,81 @@ export interface StudentAccountRow {
   email: string;
   fullName: string;
   phone: string | null;
+  fatherName?: string | null;
+  motherName?: string | null;
+  parentPhone?: string | null;
+  hasPhoto?: boolean;
+  enrollmentId?: string;
+  enrollmentNumber?: string;
+  batch?: {
+    id: string;
+    code: string;
+    name: string;
+    course: { id: string; code: string; name: string };
+  };
   status: 'ACTIVE' | 'DISABLED';
   lastLoginAt: string | null;
   createdAt: string;
   branch: { id: string; code: string; name: string } | null;
+}
+
+function StudentAvatar({
+  studentId,
+  fullName,
+  hasPhoto,
+}: {
+  studentId: string;
+  fullName: string;
+  hasPhoto?: boolean;
+}) {
+  const { session } = useAuth();
+  const [src, setSrc] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!hasPhoto || !session?.accessToken) {
+      setSrc(null);
+      return;
+    }
+    let active = true;
+    let objUrl: string | null = null;
+    void rawBlobRequest(
+      `/academics/batches/students/${studentId}/photo`,
+      session.accessToken,
+    )
+      .then((blob) => {
+        if (!active) return;
+        objUrl = URL.createObjectURL(blob);
+        setSrc(objUrl);
+      })
+      .catch(() => {
+        if (active) setSrc(null);
+      });
+    return () => {
+      active = false;
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+  }, [hasPhoto, studentId, session?.accessToken]);
+
+  if (src) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={src}
+        alt={fullName}
+        className="h-9 w-9 shrink-0 rounded-full border border-[var(--erp-border-subtle)] object-cover"
+      />
+    );
+  }
+  const initials = fullName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('');
+  return (
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--erp-gold-soft)] text-xs font-extrabold text-[var(--g900)]">
+      {initials || 'ST'}
+    </span>
+  );
 }
 
 export function StudentsManagementPage({
@@ -96,6 +168,14 @@ export function StudentsManagementPage({
     setError(null);
     try {
       if (!canReadUsers) {
+        if (canReadAcademics) {
+          const [assignedStudents, batchRows] = await Promise.all([
+            apiFetch<StudentAccountRow[]>('/academics/batches/my-students'),
+            apiFetch<BatchItem[]>('/academics/batches'),
+          ]);
+          setStudents(assignedStudents);
+          setBatches(batchRows.filter((b) => b.status !== 'CANCELLED'));
+        }
         setLoading(false);
         return;
       }
@@ -283,9 +363,21 @@ export function StudentsManagementPage({
       sortable: true,
       sortValue: (r) => r.fullName,
       cell: (r) => (
-        <div>
-          <p className="font-bold text-[var(--erp-ink)]">{r.fullName}</p>
-          <p className="text-xs text-[var(--erp-ink-muted)]">{r.email}</p>
+        <div className="flex items-center gap-2.5">
+          <StudentAvatar
+            studentId={r.id}
+            fullName={r.fullName}
+            hasPhoto={r.hasPhoto}
+          />
+          <div>
+            <p className="font-bold text-[var(--erp-ink)]">{r.fullName}</p>
+            <p className="text-xs text-[var(--erp-ink-muted)]">{r.email}</p>
+            {r.batch ? (
+              <p className="text-[11px] font-semibold text-[var(--g800)]">
+                {r.batch.course.code} • {r.batch.code}
+              </p>
+            ) : null}
+          </div>
         </div>
       ),
     },
@@ -294,6 +386,23 @@ export function StudentsManagementPage({
       header: 'Phone',
       cell: (r) => (
         <span className="text-xs text-[var(--erp-ink)]">{r.phone || '—'}</span>
+      ),
+    },
+    {
+      key: 'parents',
+      header: 'Father / Mother & Parent Phone',
+      cell: (r) => (
+        <div className="space-y-0.5 text-[11px] text-[var(--erp-ink-muted)]">
+          <p>
+            Father: <strong className="text-[var(--erp-ink)]">{r.fatherName || '—'}</strong>
+          </p>
+          <p>
+            Mother: <strong className="text-[var(--erp-ink)]">{r.motherName || '—'}</strong>
+          </p>
+          <p>
+            Parent Ph: <strong className="text-[var(--erp-ink)]">{r.parentPhone || '—'}</strong>
+          </p>
+        </div>
       ),
     },
     {
@@ -439,13 +548,13 @@ export function StudentsManagementPage({
         ) : (
           <DataTable
             rows={filteredStudents}
-            getRowId={(r) => r.id}
+            getRowId={(r) => r.enrollmentId ?? r.id}
             columns={columns}
             loading={loading}
             pageSize={10}
-            searchPlaceholder="Search student name, email, or phone..."
+            searchPlaceholder="Search student, parent name, email, or phone..."
             searchPredicate={(row, q) =>
-              `${row.fullName} ${row.email} ${row.phone ?? ''} ${row.branch?.name ?? ''}`
+              `${row.fullName} ${row.email} ${row.phone ?? ''} ${row.fatherName ?? ''} ${row.motherName ?? ''} ${row.parentPhone ?? ''} ${row.branch?.name ?? ''}`
                 .toLowerCase()
                 .includes(q.toLowerCase())
             }

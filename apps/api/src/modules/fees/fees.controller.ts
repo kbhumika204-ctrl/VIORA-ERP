@@ -1,10 +1,14 @@
 import {
+  BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
+  Headers,
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -13,14 +17,22 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { PERMISSIONS } from '@erp/shared';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
-import { CurrentUser, RequirePermissions } from '../../common/auth/decorators';
+import {
+  CurrentUser,
+  Public,
+  RequirePermissions,
+} from '../../common/auth/decorators';
 import {
   ApprovalDecisionDto,
   CreateCustomInstallmentDto,
   CreateDiscountRequestDto,
+  CreateRazorpayOrderDto,
   CreateReversalDto,
   ListFeesQueryDto,
   RecordPaymentDto,
+  StudentPayFeeDto,
+  UpdateRazorpayConfigDto,
+  VerifyRazorpayPaymentDto,
 } from './dto/fees.dto';
 import { FeesService } from './fees.service';
 
@@ -215,6 +227,93 @@ export class FeesController {
   @ApiOperation({ summary: 'Student self-service fee plan, installments, and receipts' })
   getMyFees(@CurrentUser() user: AuthenticatedUser) {
     return this.feesService.getMyFees(user);
+  }
+
+  @Post('my-payments')
+  @RequirePermissions(PERMISSIONS.FEES_READ_OWN)
+  @ApiOperation({
+    summary:
+      'Student self-service fee payment with instant official receipt generation',
+  })
+  payMyFee(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: StudentPayFeeDto,
+    @Req() req: Request,
+  ) {
+    return this.feesService.recordStudentSelfPayment(user, dto, req.ip);
+  }
+
+  @Get('razorpay/config')
+  @RequirePermissions(PERMISSIONS.FEES_WRITE)
+  @ApiOperation({
+    summary: 'Get masked Razorpay gateway connection status (Super Admin only)',
+  })
+  getRazorpayConfig(@CurrentUser() user: AuthenticatedUser) {
+    return this.feesService.getRazorpayConfig(user);
+  }
+
+  @Put('razorpay/config')
+  @RequirePermissions(PERMISSIONS.FEES_WRITE)
+  @ApiOperation({
+    summary:
+      'Connect or update institute Razorpay Key ID & encrypted Secret (Super Admin only)',
+  })
+  updateRazorpayConfig(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpdateRazorpayConfigDto,
+    @Req() req: Request,
+  ) {
+    return this.feesService.updateRazorpayConfig(user, dto, req.ip);
+  }
+
+  @Delete('razorpay/config')
+  @RequirePermissions(PERMISSIONS.FEES_WRITE)
+  @ApiOperation({
+    summary: 'Disconnect tenant Razorpay credentials (Super Admin only)',
+  })
+  disconnectRazorpayConfig(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    return this.feesService.disconnectRazorpayConfig(user, req.ip);
+  }
+
+  @Post('razorpay/order')
+  @RequirePermissions(PERMISSIONS.FEES_READ_OWN)
+  @ApiOperation({ summary: 'Create Razorpay order for student fee installment' })
+  createRazorpayOrder(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateRazorpayOrderDto,
+  ) {
+    return this.feesService.createRazorpayOrder(user, dto);
+  }
+
+  @Post('razorpay/verify')
+  @RequirePermissions(PERMISSIONS.FEES_READ_OWN)
+  @ApiOperation({
+    summary: 'Verify Razorpay payment signature and issue official receipt PDF',
+  })
+  verifyRazorpayPayment(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: VerifyRazorpayPaymentDto,
+    @Req() req: Request,
+  ) {
+    return this.feesService.verifyRazorpayPayment(user, dto, req.ip);
+  }
+
+  @Public()
+  @Post('razorpay/webhook')
+  @ApiOperation({ summary: 'Razorpay payment webhook endpoint (HMAC verified)' })
+  handleRazorpayWebhook(
+    @Headers('x-razorpay-signature') signature: string | undefined,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const raw = JSON.stringify(body ?? {});
+    const valid = this.feesService.verifyRazorpayWebhookSignature(raw, signature);
+    if (!valid) {
+      throw new BadRequestException('Invalid Razorpay webhook signature');
+    }
+    return { received: true };
   }
 
   @Get('my-receipts/:id/pdf')

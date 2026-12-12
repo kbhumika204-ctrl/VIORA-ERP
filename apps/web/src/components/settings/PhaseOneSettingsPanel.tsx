@@ -86,11 +86,25 @@ export function PhaseOneSettingsPanel({
     isSuperAdmin ||
     Boolean(session?.user.permissions.includes(PERMISSIONS.ROLES_WRITE));
 
-  const [tab, setTab] = React.useState<'users' | 'roles' | 'branches' | 'audit'>(
-    initialTab,
-  );
+  const [tab, setTab] = React.useState<
+    'users' | 'roles' | 'branches' | 'audit' | 'payments'
+  >(initialTab);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+
+  // Razorpay Payment Gateway Config (Super Admin)
+  const [rzpStatus, setRzpStatus] = React.useState<{
+    configured: boolean;
+    mode: string;
+    maskedKeyId: string | null;
+    hasWebhookSecret: boolean;
+    accountLabel: string | null;
+  } | null>(null);
+  const [rzpKeyId, setRzpKeyId] = React.useState('');
+  const [rzpKeySecret, setRzpKeySecret] = React.useState('');
+  const [rzpWebhookSecret, setRzpWebhookSecret] = React.useState('');
+  const [rzpAccountLabel, setRzpAccountLabel] = React.useState('');
+  const [savingRzp, setSavingRzp] = React.useState(false);
 
   const [branches, setBranches] = React.useState<BranchRow[]>([]);
   const [roles, setRoles] = React.useState<RoleRow[]>([]);
@@ -143,12 +157,25 @@ export function PhaseOneSettingsPanel({
     setLoading(true);
     setError(null);
     try {
-      const [bRes, rRes, uRes, aRes] = await Promise.allSettled([
+      const [bRes, rRes, uRes, aRes, rzpRes] = await Promise.allSettled([
         apiFetch<BranchRow[]>('/branches'),
         apiFetch<RoleRow[]>('/roles'),
         apiFetch<UserRow[]>('/users'),
         apiFetch<{ items: AuditRow[] }>('/audit?limit=50'),
+        isSuperAdmin
+          ? apiFetch<{
+              configured: boolean;
+              mode: string;
+              maskedKeyId: string | null;
+              hasWebhookSecret: boolean;
+              accountLabel: string | null;
+            }>('/fees/razorpay/config')
+          : Promise.resolve(null),
       ]);
+      if (rzpRes.status === 'fulfilled' && rzpRes.value) {
+        setRzpStatus(rzpRes.value);
+        setRzpAccountLabel(rzpRes.value.accountLabel ?? '');
+      }
 
       if (bRes.status === 'fulfilled') {
         setBranches(bRes.value);
@@ -493,6 +520,9 @@ export function PhaseOneSettingsPanel({
             ['roles', t.settings.tabRoles],
             ['branches', t.settings.tabBranches],
             ['audit', t.settings.tabAudit],
+            ...(isSuperAdmin
+              ? ([['payments', 'Razorpay Gateway']] as const)
+              : []),
           ] as const
         ).map(([id, label]) => (
           <button
@@ -967,6 +997,194 @@ export function PhaseOneSettingsPanel({
           }
           emptyTitle={t.states.emptyTitle}
         />
+      ) : null}
+
+      {tab === 'payments' && isSuperAdmin ? (
+        <SurfaceCard elevation="pop" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-extrabold text-[var(--erp-ink)]">
+                Razorpay Payment Gateway (Institute Bank Settlement)
+              </h3>
+              <p className="text-xs text-[var(--erp-ink-muted)]">
+                Connect your Razorpay Merchant Account so student fee payments
+                settle directly to your institute bank account.
+              </p>
+            </div>
+            <Badge
+              variant={
+                rzpStatus?.mode === 'LIVE_TENANT'
+                  ? 'success'
+                  : rzpStatus?.mode === 'TEST_TENANT' ||
+                      rzpStatus?.mode === 'ENV_CONFIGURED'
+                    ? 'warning'
+                    : 'cream'
+              }
+            >
+              {rzpStatus?.mode === 'LIVE_TENANT'
+                ? 'Live Connected'
+                : rzpStatus?.mode === 'TEST_TENANT'
+                  ? 'Test Mode Connected'
+                  : rzpStatus?.mode === 'ENV_CONFIGURED'
+                    ? 'Connected via Server .env'
+                    : 'Sandbox Demo Mode'}
+            </Badge>
+          </div>
+
+          <div className="rounded-xl border border-[var(--erp-border-subtle)] bg-[var(--cream)]/60 p-3 text-xs text-[var(--erp-ink-muted)]">
+            <p className="font-bold text-[var(--g900)]">
+              How to connect your bank account:
+            </p>
+            <p className="mt-1">
+              1. Sign in at <strong>dashboard.razorpay.com</strong> and add your
+              institute bank account under KYC / Settlements.
+              <br />
+              2. Open <strong>Account &amp; Settings → API Keys</strong> and
+              generate your Key ID (<code>rzp_test_...</code> or{' '}
+              <code>rzp_live_...</code>) &amp; Key Secret.
+              <br />
+              3. Paste them below — your Key Secret is encrypted with AES-256-GCM
+              before saving.
+            </p>
+            {rzpStatus?.maskedKeyId ? (
+              <p className="mt-2 font-bold text-[var(--g800)]">
+                Active Key: {rzpStatus.maskedKeyId}
+                {rzpStatus.accountLabel
+                  ? ` • ${rzpStatus.accountLabel}`
+                  : ''}
+              </p>
+            ) : null}
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingRzp(true);
+              try {
+                const updated = await apiFetch<typeof rzpStatus>(
+                  '/fees/razorpay/config',
+                  {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                      keyId: rzpKeyId.trim(),
+                      keySecret: rzpKeySecret.trim(),
+                      webhookSecret: rzpWebhookSecret.trim() || undefined,
+                      accountLabel: rzpAccountLabel.trim() || undefined,
+                    }),
+                  },
+                );
+                setRzpStatus(updated);
+                setRzpKeySecret('');
+                setRzpWebhookSecret('');
+                pushToast({
+                  variant: 'success',
+                  title: 'Razorpay Account Connected',
+                  description:
+                    'Student fee payments will now use your Razorpay credentials.',
+                });
+              } catch (err) {
+                pushToast({
+                  variant: 'error',
+                  title: 'Failed to connect Razorpay',
+                  description:
+                    err instanceof Error ? err.message : 'Request failed.',
+                });
+              } finally {
+                setSavingRzp(false);
+              }
+            }}
+            className="grid gap-3 md:grid-cols-2"
+          >
+            <FormField id="rzp-key-id" label="Razorpay Key ID" required>
+              <TextInput
+                id="rzp-key-id"
+                value={rzpKeyId}
+                onChange={(e) => setRzpKeyId(e.target.value)}
+                placeholder="rzp_test_... or rzp_live_..."
+                required
+              />
+            </FormField>
+
+            <FormField id="rzp-key-secret" label="Razorpay Key Secret" required>
+              <TextInput
+                id="rzp-key-secret"
+                type="password"
+                value={rzpKeySecret}
+                onChange={(e) => setRzpKeySecret(e.target.value)}
+                placeholder="Enter Key Secret (encrypted on save)"
+                required
+              />
+            </FormField>
+
+            <FormField
+              id="rzp-label"
+              label="Settlement Account Label (optional)"
+            >
+              <TextInput
+                id="rzp-label"
+                value={rzpAccountLabel}
+                onChange={(e) => setRzpAccountLabel(e.target.value)}
+                placeholder="e.g., VIORA Main HDFC Current A/C"
+              />
+            </FormField>
+
+            <FormField
+              id="rzp-webhook-secret"
+              label="Webhook Secret (optional)"
+            >
+              <TextInput
+                id="rzp-webhook-secret"
+                type="password"
+                value={rzpWebhookSecret}
+                onChange={(e) => setRzpWebhookSecret(e.target.value)}
+                placeholder="Optional webhook verification secret"
+              />
+            </FormField>
+
+            <div className="flex flex-wrap items-center gap-2 md:col-span-2">
+              <DimensionalButton
+                variant="purple"
+                size="sm"
+                type="submit"
+                loading={savingRzp}
+              >
+                Save &amp; Connect Razorpay
+              </DimensionalButton>
+              {rzpStatus?.configured ? (
+                <DimensionalButton
+                  variant="coral"
+                  size="sm"
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const updated = await apiFetch<typeof rzpStatus>(
+                        '/fees/razorpay/config',
+                        { method: 'DELETE' },
+                      );
+                      setRzpStatus(updated);
+                      setRzpKeyId('');
+                      pushToast({
+                        variant: 'warning',
+                        title: 'Razorpay Disconnected',
+                        description:
+                          'Reverted to server .env or Sandbox Demo mode.',
+                      });
+                    } catch (err) {
+                      pushToast({
+                        variant: 'error',
+                        title: 'Disconnect failed',
+                        description:
+                          err instanceof Error ? err.message : 'Request failed.',
+                      });
+                    }
+                  }}
+                >
+                  Disconnect
+                </DimensionalButton>
+              ) : null}
+            </div>
+          </form>
+        </SurfaceCard>
       ) : null}
 
       <ConfirmDialog

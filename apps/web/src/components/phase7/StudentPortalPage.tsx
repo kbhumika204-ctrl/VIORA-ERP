@@ -29,9 +29,10 @@ import {
   ErrorState,
   FormField,
   SelectInput,
+  TextInput,
   TextareaInput,
 } from '@/components/ui';
-import { API_BASE_URL } from '@/lib/api-client';
+import { API_BASE_URL, rawBlobRequest } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/providers/AuthProvider';
 import { useToast } from '@/providers/ToastProvider';
@@ -60,10 +61,13 @@ export function StudentPortalPage({
 }: {
   initialTab?: PortalTab;
 }) {
-  const { apiFetch, apiDownload } = useAuth();
+  const { apiFetch, apiDownload, session } = useAuth();
   const { pushToast } = useToast();
 
   const [activeTab, setActiveTab] = React.useState<PortalTab>(initialTab);
+  React.useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -98,6 +102,53 @@ export function StudentPortalPage({
 
   // Self-enrollment modal
   const [enrollOpen, setEnrollOpen] = React.useState(false);
+
+  // Student self-payment modal
+  const [payTarget, setPayTarget] = React.useState<{
+    admissionId: string;
+    admissionNumber: string;
+    courseName: string;
+    installmentId: string;
+    installmentTitle: string;
+    remainingRupees: number;
+  } | null>(null);
+  const [payAmountRupees, setPayAmountRupees] = React.useState('');
+  const [payChannel, setPayChannel] = React.useState<'UPI' | 'CARD' | 'NET_BANKING'>('UPI');
+  const [payReference, setPayReference] = React.useState('');
+  const [payingFee, setPayingFee] = React.useState(false);
+
+  // Student Profile Photo & Family Details Modal
+  const [profileOpen, setProfileOpen] = React.useState(false);
+  const [profilePhone, setProfilePhone] = React.useState('');
+  const [fatherName, setFatherName] = React.useState('');
+  const [motherName, setMotherName] = React.useState('');
+  const [parentPhone, setParentPhone] = React.useState('');
+  const [photoFile, setPhotoFile] = React.useState<File | null>(null);
+  const [savingProfile, setSavingProfile] = React.useState(false);
+  const [photoUrl, setPhotoUrl] = React.useState<string | null>(null);
+  const [photoVersion, setPhotoVersion] = React.useState(0);
+
+  React.useEffect(() => {
+    if (!dashboard?.profile.hasPhoto || !session?.accessToken) {
+      setPhotoUrl(null);
+      return;
+    }
+    let active = true;
+    let objUrl: string | null = null;
+    void rawBlobRequest('/student-portal/profile/photo', session.accessToken)
+      .then((blob) => {
+        if (!active) return;
+        objUrl = URL.createObjectURL(blob);
+        setPhotoUrl(objUrl);
+      })
+      .catch(() => {
+        if (active) setPhotoUrl(null);
+      });
+    return () => {
+      active = false;
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+  }, [dashboard?.profile.hasPhoto, session?.accessToken, photoVersion]);
   const [openBatches, setOpenBatches] = React.useState<
     Array<{
       id: string;
@@ -441,6 +492,64 @@ export function StudentPortalPage({
 
       <SummaryStatGrid items={statsItems} />
 
+      {/* Due Payment Notification Banner */}
+      {dashboard.feeSummary.balanceDueRupees > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+          <div className="flex items-center gap-2.5">
+            <IndianRupee className="h-4 w-4 shrink-0 text-amber-700" />
+            <div>
+              <p className="font-extrabold">
+                Fee Payment Due: ₹
+                {dashboard.feeSummary.balanceDueRupees.toLocaleString('en-IN')}
+              </p>
+              <p className="text-[11px] text-amber-800">
+                Complete your pending installment via Razorpay / UPI to
+                download your official fee receipt PDF.
+              </p>
+            </div>
+          </div>
+          {(() => {
+            const firstUnpaid = dashboard.feeSummary.admissions
+              .flatMap((adm) =>
+                adm.installments.map((inst) => ({
+                  adm,
+                  inst,
+                  remaining: Math.max(
+                    0,
+                    Number(
+                      (inst.amountRupees - inst.paidAmountRupees).toFixed(2),
+                    ),
+                  ),
+                })),
+              )
+              .find((x) => x.remaining > 0);
+            if (!firstUnpaid) return null;
+            return (
+              <DimensionalButton
+                variant="purple"
+                size="sm"
+                onClick={() => {
+                  setPayTarget({
+                    admissionId: firstUnpaid.adm.id,
+                    admissionNumber: firstUnpaid.adm.admissionNumber,
+                    courseName: firstUnpaid.adm.course.name,
+                    installmentId: firstUnpaid.inst.id,
+                    installmentTitle: firstUnpaid.inst.title,
+                    remainingRupees: firstUnpaid.remaining,
+                  });
+                  setPayAmountRupees(String(firstUnpaid.remaining));
+                  setPayChannel('UPI');
+                  setPayReference('');
+                }}
+              >
+                <IndianRupee className="h-3.5 w-3.5" />
+                Pay Now (Razorpay)
+              </DimensionalButton>
+            );
+          })()}
+        </div>
+      ) : null}
+
       {/* Portal Tabs */}
       <div className="flex flex-wrap gap-2">
         {(
@@ -476,18 +585,44 @@ export function StudentPortalPage({
           {/* Profile + Enrolled 3D Course Cards */}
           <div className="grid gap-5 lg:grid-cols-12">
             <SurfaceCard elevation="pop" className="space-y-3 lg:col-span-4">
-              <div className="flex items-center gap-2.5">
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--erp-gold-soft)] text-[var(--g900)]">
-                  <User className="h-5 w-5" />
-                </span>
-                <div>
-                  <h3 className="text-sm font-extrabold text-[var(--erp-ink)]">
-                    Student Profile
-                  </h3>
-                  <p className="text-xs text-[var(--erp-ink-muted)]">
-                    {dashboard.profile.branch?.name ?? 'Main Campus'}
-                  </p>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  {photoUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={photoUrl}
+                      alt={dashboard.profile.fullName}
+                      className="h-12 w-12 rounded-xl border border-[var(--erp-border-subtle)] object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--erp-gold-soft)] text-[var(--g900)]">
+                      <User className="h-5 w-5" />
+                    </span>
+                  )}
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[var(--erp-ink)]">
+                      Student Profile
+                    </h3>
+                    <p className="text-xs text-[var(--erp-ink-muted)]">
+                      {dashboard.profile.branch?.name ?? 'Main Campus'}
+                    </p>
+                  </div>
                 </div>
+                <DimensionalButton
+                  variant="cream"
+                  size="sm"
+                  onClick={() => {
+                    setProfilePhone(dashboard.profile.phone ?? '');
+                    setFatherName(dashboard.profile.fatherName ?? '');
+                    setMotherName(dashboard.profile.motherName ?? '');
+                    setParentPhone(dashboard.profile.parentPhone ?? '');
+                    setPhotoFile(null);
+                    setProfileOpen(true);
+                  }}
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Edit Profile
+                </DimensionalButton>
               </div>
               <div className="space-y-1.5 text-xs">
                 <p>
@@ -497,6 +632,30 @@ export function StudentPortalPage({
                 <p>
                   <span className="text-[var(--erp-ink-muted)]">Phone:</span>{' '}
                   <strong>{dashboard.profile.phone ?? 'Not provided'}</strong>
+                </p>
+                <p>
+                  <span className="text-[var(--erp-ink-muted)]">
+                    Father&apos;s Name:
+                  </span>{' '}
+                  <strong>
+                    {dashboard.profile.fatherName ?? 'Not provided'}
+                  </strong>
+                </p>
+                <p>
+                  <span className="text-[var(--erp-ink-muted)]">
+                    Mother&apos;s Name:
+                  </span>{' '}
+                  <strong>
+                    {dashboard.profile.motherName ?? 'Not provided'}
+                  </strong>
+                </p>
+                <p>
+                  <span className="text-[var(--erp-ink-muted)]">
+                    Parent Phone:
+                  </span>{' '}
+                  <strong>
+                    {dashboard.profile.parentPhone ?? 'Not provided'}
+                  </strong>
                 </p>
                 <p>
                   <span className="text-[var(--erp-ink-muted)]">
@@ -611,43 +770,130 @@ export function StudentPortalPage({
             </SurfaceCard>
           ) : null}
 
-          {/* Fee Receipts Quick List */}
+          {/* Fee Installments & Receipts Quick List */}
           {dashboard.feeSummary.admissions.length > 0 ? (
-            <SurfaceCard elevation="pop" className="space-y-3">
-              <h3 className="text-sm font-extrabold text-[var(--erp-ink)]">
-                My Installments & Official Receipts
-              </h3>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {dashboard.feeSummary.admissions.flatMap((adm) =>
-                  adm.receipts.map((r) => (
-                    <div
-                      key={r.id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-[var(--erp-border-subtle)] bg-[var(--erp-cream-surface)]/65 p-3 text-xs"
-                    >
-                      <div>
-                        <p className="font-extrabold">{r.receiptNumber}</p>
-                        <p className="text-[11px] text-[var(--erp-ink-muted)]">
-                          ₹{r.amountRupees.toLocaleString('en-IN')} •{' '}
-                          {r.paymentMethod} • {formatDate(r.issuedAt)}
-                        </p>
-                      </div>
-                      <DimensionalButton
-                        variant="cream"
-                        size="sm"
-                        onClick={() =>
-                          void apiDownload(
-                            `/fees/my-receipts/${r.id}/pdf`,
-                            `${r.receiptNumber}.pdf`,
-                          )
-                        }
+            <SurfaceCard elevation="pop" className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-extrabold text-[var(--erp-ink)]">
+                  My Installments & Official Receipts
+                </h3>
+                <span className="text-xs font-bold text-[var(--erp-ink-muted)]">
+                  Balance Due: ₹
+                  {dashboard.feeSummary.balanceDueRupees.toLocaleString('en-IN')}
+                </span>
+              </div>
+
+              {/* Installments with Pay Now */}
+              <div className="space-y-2">
+                {dashboard.feeSummary.admissions.map((adm) =>
+                  adm.installments.map((inst) => {
+                    const remaining = Math.max(
+                      0,
+                      Number((inst.amountRupees - inst.paidAmountRupees).toFixed(2)),
+                    );
+                    return (
+                      <div
+                        key={inst.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--erp-border-subtle)] bg-white/80 p-3 text-xs"
                       >
-                        <Download className="h-3.5 w-3.5" />
-                        PDF
-                      </DimensionalButton>
-                    </div>
-                  )),
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-extrabold text-[var(--g900)]">
+                              {adm.course.name} — {inst.title}
+                            </span>
+                            <Badge
+                              variant={
+                                inst.status === 'PAID'
+                                  ? 'success'
+                                  : inst.status === 'OVERDUE'
+                                    ? 'coral'
+                                    : 'warning'
+                              }
+                            >
+                              {inst.status}
+                            </Badge>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-[var(--erp-ink-muted)]">
+                            {adm.admissionNumber} • Total: ₹
+                            {inst.amountRupees.toLocaleString('en-IN')} • Paid: ₹
+                            {inst.paidAmountRupees.toLocaleString('en-IN')} • Due:{' '}
+                            {formatDate(inst.dueDate)}
+                          </p>
+                        </div>
+
+                        {remaining > 0 ? (
+                          <DimensionalButton
+                            variant="purple"
+                            size="sm"
+                            onClick={() => {
+                              setPayTarget({
+                                admissionId: adm.id,
+                                admissionNumber: adm.admissionNumber,
+                                courseName: adm.course.name,
+                                installmentId: inst.id,
+                                installmentTitle: inst.title,
+                                remainingRupees: remaining,
+                              });
+                              setPayAmountRupees(String(remaining));
+                              setPayChannel('UPI');
+                              setPayReference('');
+                            }}
+                          >
+                            <IndianRupee className="h-3.5 w-3.5" />
+                            Pay ₹{remaining.toLocaleString('en-IN')}
+                          </DimensionalButton>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--g700)]">
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Paid
+                          </span>
+                        )}
+                      </div>
+                    );
+                  }),
                 )}
               </div>
+
+              {/* Official Receipts */}
+              {dashboard.feeSummary.admissions.some(
+                (adm) => adm.receipts.length > 0,
+              ) ? (
+                <div className="space-y-2 border-t border-[var(--erp-border-subtle)] pt-3">
+                  <p className="text-xs font-extrabold text-[var(--erp-ink)]">
+                    Official Payment Receipts (PDF)
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {dashboard.feeSummary.admissions.flatMap((adm) =>
+                      adm.receipts.map((r) => (
+                        <div
+                          key={r.id}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-[var(--erp-border-subtle)] bg-[var(--erp-cream-surface)]/65 p-3 text-xs"
+                        >
+                          <div>
+                            <p className="font-extrabold">{r.receiptNumber}</p>
+                            <p className="text-[11px] text-[var(--erp-ink-muted)]">
+                              ₹{r.amountRupees.toLocaleString('en-IN')} •{' '}
+                              {r.paymentMethod} • {formatDate(r.issuedAt)}
+                            </p>
+                          </div>
+                          <DimensionalButton
+                            variant="cream"
+                            size="sm"
+                            onClick={() =>
+                              void apiDownload(
+                                `/fees/my-receipts/${r.id}/pdf`,
+                                `${r.receiptNumber}.pdf`,
+                              )
+                            }
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            Receipt PDF
+                          </DimensionalButton>
+                        </div>
+                      )),
+                    )}
+                  </div>
+                </div>
+              ) : null}
             </SurfaceCard>
           ) : null}
         </div>
@@ -1091,6 +1337,427 @@ export function StudentPortalPage({
                 >
                   <GraduationCap className="h-4 w-4" />
                   Submit MCQ Answers
+                </DimensionalButton>
+              </div>
+            </form>
+          </SurfaceCard>
+        </div>
+      ) : null}
+
+      {/* Student Self-Service Fee Payment Modal */}
+      {payTarget ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <SurfaceCard elevation="pop" className="w-full max-w-md space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--erp-border-subtle)] pb-2">
+              <div>
+                <h3 className="text-base font-extrabold text-[var(--g900)]">
+                  Pay Course Fee
+                </h3>
+                <p className="text-[11px] text-[var(--erp-ink-muted)]">
+                  {payTarget.courseName} • {payTarget.installmentTitle}
+                </p>
+              </div>
+              <button type="button" onClick={() => setPayTarget(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const rupees = Number(payAmountRupees);
+                if (!Number.isFinite(rupees) || rupees <= 0) {
+                  pushToast({
+                    variant: 'error',
+                    title: 'Invalid amount',
+                    description: 'Enter a positive payment amount.',
+                  });
+                  return;
+                }
+                setPayingFee(true);
+                try {
+                  const res = await apiFetch<{
+                    receipt?: { id: string; receiptNumber: string } | null;
+                  }>('/fees/my-payments', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      admissionId: payTarget.admissionId,
+                      installmentId: payTarget.installmentId,
+                      amountPaise: Math.round(rupees * 100),
+                      paymentChannel: payChannel,
+                      transactionReference: payReference.trim() || undefined,
+                    }),
+                  });
+                  pushToast({
+                    variant: 'success',
+                    title: 'Payment Successful & Receipt Issued',
+                    description: res.receipt
+                      ? `Receipt ${res.receipt.receiptNumber} is ready.`
+                      : 'Fee balance updated.',
+                  });
+                  setPayTarget(null);
+                  await loadPortal();
+                  if (res.receipt) {
+                    void apiDownload(
+                      `/fees/my-receipts/${res.receipt.id}/pdf`,
+                      `${res.receipt.receiptNumber}.pdf`,
+                    );
+                  }
+                } catch (err) {
+                  pushToast({
+                    variant: 'error',
+                    title: 'Payment failed',
+                    description:
+                      err instanceof Error ? err.message : 'Request failed.',
+                  });
+                } finally {
+                  setPayingFee(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <FormField
+                id="student-pay-amount"
+                label={`Amount in ₹ (Max ₹${payTarget.remainingRupees.toLocaleString('en-IN')})`}
+              >
+                <TextInput
+                  id="student-pay-amount"
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  max={payTarget.remainingRupees}
+                  value={payAmountRupees}
+                  onChange={(e) => setPayAmountRupees(e.target.value)}
+                  required
+                />
+              </FormField>
+
+              <FormField id="student-pay-channel" label="Payment Mode">
+                <SelectInput
+                  id="student-pay-channel"
+                  value={payChannel}
+                  onChange={(e) =>
+                    setPayChannel(
+                      e.target.value as 'UPI' | 'CARD' | 'NET_BANKING',
+                    )
+                  }
+                >
+                  <option value="UPI">UPI (GPay / PhonePe / Paytm)</option>
+                  <option value="CARD">Debit / Credit Card</option>
+                  <option value="NET_BANKING">Net Banking</option>
+                </SelectInput>
+              </FormField>
+
+              <FormField
+                id="student-pay-ref"
+                label="Transaction / UTR Reference (optional)"
+              >
+                <TextInput
+                  id="student-pay-ref"
+                  placeholder="Auto-generated if left blank"
+                  value={payReference}
+                  onChange={(e) => setPayReference(e.target.value)}
+                />
+              </FormField>
+
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
+                <DimensionalButton
+                  variant="cream"
+                  size="sm"
+                  type="button"
+                  onClick={() => setPayTarget(null)}
+                >
+                  Cancel
+                </DimensionalButton>
+                <DimensionalButton
+                  variant="cream"
+                  size="sm"
+                  type="button"
+                  loading={payingFee}
+                  onClick={async () => {
+                    const rupees = Number(payAmountRupees);
+                    if (!Number.isFinite(rupees) || rupees < 1) {
+                      pushToast({
+                        variant: 'error',
+                        title: 'Invalid amount',
+                        description: 'Minimum Razorpay payment is ₹1.',
+                      });
+                      return;
+                    }
+                    setPayingFee(true);
+                    try {
+                      const order = await apiFetch<{
+                        mode: 'LIVE' | 'SANDBOX_DEMO';
+                        keyId: string;
+                        orderId: string;
+                        amountPaise: number;
+                        currency: string;
+                        courseName: string;
+                        installmentTitle: string;
+                        studentName: string;
+                        studentEmail: string;
+                        studentPhone: string;
+                      }>('/fees/razorpay/order', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          admissionId: payTarget.admissionId,
+                          installmentId: payTarget.installmentId,
+                          amountPaise: Math.round(rupees * 100),
+                        }),
+                      });
+
+                      const completeVerify = async (
+                        rzpOrderId: string,
+                        rzpPaymentId: string,
+                        rzpSignature: string,
+                      ) => {
+                        const verified = await apiFetch<{
+                          receipt?: { id: string; receiptNumber: string } | null;
+                        }>('/fees/razorpay/verify', {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            admissionId: payTarget.admissionId,
+                            installmentId: payTarget.installmentId,
+                            amountPaise: order.amountPaise,
+                            razorpayOrderId: rzpOrderId,
+                            razorpayPaymentId: rzpPaymentId,
+                            razorpaySignature: rzpSignature,
+                          }),
+                        });
+                        pushToast({
+                          variant: 'success',
+                          title: 'Razorpay Payment Verified & Receipt Issued',
+                          description: verified.receipt
+                            ? `Receipt ${verified.receipt.receiptNumber} is ready.`
+                            : 'Fee balance updated.',
+                        });
+                        setPayTarget(null);
+                        await loadPortal();
+                        if (verified.receipt) {
+                          void apiDownload(
+                            `/fees/my-receipts/${verified.receipt.id}/pdf`,
+                            `${verified.receipt.receiptNumber}.pdf`,
+                          );
+                        }
+                      };
+
+                      if (order.mode === 'SANDBOX_DEMO') {
+                        await completeVerify(
+                          order.orderId,
+                          `pay_demo_${Date.now().toString(36)}`,
+                          'demo_signature',
+                        );
+                        return;
+                      }
+
+                      // Load Razorpay Checkout script if not already loaded
+                      await new Promise<void>((resolve, reject) => {
+                        if (
+                          typeof window !== 'undefined' &&
+                          (window as unknown as { Razorpay?: unknown }).Razorpay
+                        ) {
+                          resolve();
+                          return;
+                        }
+                        const script = document.createElement('script');
+                        script.src =
+                          'https://checkout.razorpay.com/v1/checkout.js';
+                        script.async = true;
+                        script.onload = () => resolve();
+                        script.onerror = () =>
+                          reject(
+                            new Error('Unable to load Razorpay Checkout SDK'),
+                          );
+                        document.body.appendChild(script);
+                      });
+
+                      const RazorpayCtor = (
+                        window as unknown as {
+                          Razorpay: new (opts: Record<string, unknown>) => {
+                            open: () => void;
+                          };
+                        }
+                      ).Razorpay;
+
+                      const rzp = new RazorpayCtor({
+                        key: order.keyId,
+                        amount: order.amountPaise,
+                        currency: order.currency,
+                        name: 'VIORA Institute ERP',
+                        description: `${order.courseName} — ${order.installmentTitle}`,
+                        order_id: order.orderId,
+                        prefill: {
+                          name: order.studentName,
+                          email: order.studentEmail,
+                          contact: order.studentPhone,
+                        },
+                        theme: { color: '#0F3B2E' },
+                        handler: (resp: {
+                          razorpay_order_id: string;
+                          razorpay_payment_id: string;
+                          razorpay_signature: string;
+                        }) => {
+                          void completeVerify(
+                            resp.razorpay_order_id,
+                            resp.razorpay_payment_id,
+                            resp.razorpay_signature,
+                          );
+                        },
+                      });
+                      rzp.open();
+                    } catch (err) {
+                      pushToast({
+                        variant: 'error',
+                        title: 'Razorpay payment failed',
+                        description:
+                          err instanceof Error ? err.message : 'Request failed.',
+                      });
+                    } finally {
+                      setPayingFee(false);
+                    }
+                  }}
+                >
+                  Pay with Razorpay
+                </DimensionalButton>
+                <DimensionalButton
+                  variant="purple"
+                  size="sm"
+                  type="submit"
+                  loading={payingFee}
+                >
+                  Pay & Download Receipt PDF
+                </DimensionalButton>
+              </div>
+            </form>
+          </SurfaceCard>
+        </div>
+      ) : null}
+
+      {/* Student Profile Photo & Family Details Modal */}
+      {profileOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <SurfaceCard elevation="pop" className="w-full max-w-md space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--erp-border-subtle)] pb-2">
+              <h3 className="text-base font-extrabold text-[var(--g900)]">
+                Student Photo &amp; Family Details
+              </h3>
+              <button type="button" onClick={() => setProfileOpen(false)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setSavingProfile(true);
+                try {
+                  const form = new FormData();
+                  form.append('phone', profilePhone.trim());
+                  form.append('fatherName', fatherName.trim());
+                  form.append('motherName', motherName.trim());
+                  form.append('parentPhone', parentPhone.trim());
+                  if (photoFile) {
+                    form.append('photo', photoFile);
+                  }
+                  await apiFetch('/student-portal/profile', {
+                    method: 'PATCH',
+                    body: form,
+                  });
+                  pushToast({
+                    variant: 'success',
+                    title: 'Profile Updated',
+                    description:
+                      'Your photo and family details have been saved.',
+                  });
+                  setProfileOpen(false);
+                  setPhotoVersion((v) => v + 1);
+                  await loadPortal();
+                } catch (err) {
+                  pushToast({
+                    variant: 'error',
+                    title: 'Could not update profile',
+                    description:
+                      err instanceof Error ? err.message : 'Update failed.',
+                  });
+                } finally {
+                  setSavingProfile(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <FormField
+                id="sp-photo"
+                label="Student Photo (PNG / JPG / WEBP, max 5 MB)"
+              >
+                <input
+                  id="sp-photo"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => setPhotoFile(e.target.files?.[0] ?? null)}
+                  className="block w-full rounded-xl border border-[var(--erp-border-subtle)] bg-white px-3 py-2 text-xs"
+                />
+              </FormField>
+
+              <FormField id="sp-phone" label="Student Phone No.">
+                <TextInput
+                  id="sp-phone"
+                  value={profilePhone}
+                  onChange={(e) => setProfilePhone(e.target.value)}
+                  placeholder="+91-9820012345"
+                />
+              </FormField>
+
+              <FormField id="sp-father" label="Father's Name">
+                <TextInput
+                  id="sp-father"
+                  value={fatherName}
+                  onChange={(e) => setFatherName(e.target.value)}
+                  placeholder="Enter father's full name"
+                />
+              </FormField>
+
+              <FormField id="sp-mother" label="Mother's Name">
+                <TextInput
+                  id="sp-mother"
+                  value={motherName}
+                  onChange={(e) => setMotherName(e.target.value)}
+                  placeholder="Enter mother's full name"
+                />
+              </FormField>
+
+              <FormField id="sp-parent-phone" label="Parents Phone No.">
+                <TextInput
+                  id="sp-parent-phone"
+                  value={parentPhone}
+                  onChange={(e) => setParentPhone(e.target.value)}
+                  placeholder="+91-9820099999"
+                />
+              </FormField>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <DimensionalButton
+                  variant="cream"
+                  size="sm"
+                  type="button"
+                  onClick={() => setProfileOpen(false)}
+                >
+                  Cancel
+                </DimensionalButton>
+                <DimensionalButton
+                  variant="purple"
+                  size="sm"
+                  type="submit"
+                  loading={savingProfile}
+                >
+                  Save Profile
                 </DimensionalButton>
               </div>
             </form>

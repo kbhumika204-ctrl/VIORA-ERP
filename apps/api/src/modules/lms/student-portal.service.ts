@@ -1,10 +1,83 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
+import { scanBufferForMalware } from '../../common/storage/file-security.util';
+import { LocalPrivateStorageAdapter } from '../../common/storage/local-private-storage.adapter';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const ALLOWED_PHOTO_MIMES: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+};
+
+function matchesPhotoMagicBytes(buf: Buffer, mimeType: string): boolean {
+  if (mimeType === 'image/png') {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47
+    );
+  }
+  if (mimeType === 'image/jpeg') {
+    return (
+      buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff
+    );
+  }
+  if (mimeType === 'image/webp') {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
+}
+
+export class UpdateStudentProfileDto {
+  @ApiPropertyOptional({ example: '+91-9820012345' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  phone?: string;
+
+  @ApiPropertyOptional({ example: 'Rajesh Sharma' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  fatherName?: string;
+
+  @ApiPropertyOptional({ example: 'Sunita Sharma' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  motherName?: string;
+
+  @ApiPropertyOptional({ example: '+91-9820099999' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  parentPhone?: string;
+}
 
 @Injectable()
 export class StudentPortalService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: LocalPrivateStorageAdapter,
+    @Optional() private readonly auditService?: AuditService,
+  ) {}
 
   async getStudentDashboard(actor: AuthenticatedUser) {
     return this.prisma.withRlsContext(
@@ -22,6 +95,10 @@ export class StudentPortalService {
             fullName: true,
             email: true,
             phone: true,
+            fatherName: true,
+            motherName: true,
+            parentPhone: true,
+            photoObjectKey: true,
             branch: { select: { id: true, code: true, name: true, city: true } },
             role: { select: { code: true, name: true } },
           },
@@ -29,6 +106,7 @@ export class StudentPortalService {
         if (!user) {
           throw new NotFoundException('Student profile not found');
         }
+        const { photoObjectKey, ...userProfile } = user;
 
         const enrollments = await tx.batchEnrollment.findMany({
           where: {
@@ -271,7 +349,10 @@ export class StudentPortalService {
         });
 
         return {
-          profile: user,
+          profile: {
+            ...userProfile,
+            hasPhoto: Boolean(photoObjectKey),
+          },
           enrolledCourses,
           attendanceSummary: {
             presentCount,
@@ -303,6 +384,149 @@ export class StudentPortalService {
           },
           certificates,
         };
+      },
+    );
+  }
+
+  async updateProfile(
+    actor: AuthenticatedUser,
+    dto: UpdateStudentProfileDto,
+    photoFile?: {
+      buffer: Buffer;
+      mimetype: string;
+      originalname: string;
+      size: number;
+    },
+    ipAddress?: string,
+  ) {
+    let ext: string | null = null;
+    if (photoFile) {
+      if (!photoFile.buffer || photoFile.size <= 0) {
+        throw new BadRequestException('Uploaded photo is empty');
+      }
+      if (photoFile.size > MAX_PHOTO_BYTES) {
+        throw new BadRequestException('Photo exceeds maximum size of 5 MB');
+      }
+      ext = ALLOWED_PHOTO_MIMES[photoFile.mimetype] ?? null;
+      if (!ext) {
+        throw new BadRequestException('Photo must be PNG, JPG, or WEBP');
+      }
+      if (!matchesPhotoMagicBytes(photoFile.buffer, photoFile.mimetype)) {
+        throw new BadRequestException(
+          'Photo file signature does not match declared image type',
+        );
+      }
+      scanBufferForMalware(photoFile.buffer);
+    }
+
+    return this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        const existing = await tx.user.findFirst({
+          where: { id: actor.userId, tenantId: actor.tenantId },
+          select: { id: true, photoObjectKey: true },
+        });
+        if (!existing) {
+          throw new NotFoundException('Student user not found');
+        }
+
+        let newPhotoKey: string | undefined;
+        let newPhotoMime: string | undefined;
+        if (photoFile && ext) {
+          newPhotoKey = `students/photos/${actor.tenantId}/${actor.userId}/${randomUUID()}.${ext}`;
+          await this.storage.uploadPrivateObject({
+            key: newPhotoKey,
+            body: photoFile.buffer,
+            contentType: photoFile.mimetype,
+          });
+          newPhotoMime = photoFile.mimetype;
+        }
+
+        const updated = await tx.user.update({
+          where: { id: existing.id },
+          data: {
+            ...(dto.phone !== undefined
+              ? { phone: dto.phone.trim() || null }
+              : {}),
+            ...(dto.fatherName !== undefined
+              ? { fatherName: dto.fatherName.trim() || null }
+              : {}),
+            ...(dto.motherName !== undefined
+              ? { motherName: dto.motherName.trim() || null }
+              : {}),
+            ...(dto.parentPhone !== undefined
+              ? { parentPhone: dto.parentPhone.trim() || null }
+              : {}),
+            ...(newPhotoKey
+              ? { photoObjectKey: newPhotoKey, photoMimeType: newPhotoMime }
+              : {}),
+          },
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            phone: true,
+            fatherName: true,
+            motherName: true,
+            parentPhone: true,
+            photoObjectKey: true,
+          },
+        });
+
+        if (newPhotoKey && existing.photoObjectKey) {
+          await this.storage.deleteObject(existing.photoObjectKey);
+        }
+
+        if (this.auditService) {
+          await this.auditService.recordWithClient(tx, {
+            tenantId: actor.tenantId,
+            branchId: actor.branchId,
+            actorUserId: actor.userId,
+            action: 'STUDENT_PROFILE_UPDATED',
+            resourceType: 'users',
+            resourceId: updated.id,
+            metadata: {
+              updatedPhoto: Boolean(newPhotoKey),
+              hasFatherName: Boolean(updated.fatherName),
+              hasMotherName: Boolean(updated.motherName),
+              hasParentPhone: Boolean(updated.parentPhone),
+            },
+            ipAddress,
+          });
+        }
+
+        const { photoObjectKey, ...rest } = updated;
+        return {
+          ...rest,
+          hasPhoto: Boolean(photoObjectKey),
+        };
+      },
+    );
+  }
+
+  async getMyPhoto(actor: AuthenticatedUser) {
+    return this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        const user = await tx.user.findFirst({
+          where: { id: actor.userId, tenantId: actor.tenantId },
+          select: { photoObjectKey: true, photoMimeType: true },
+        });
+        if (!user?.photoObjectKey || !user.photoMimeType) {
+          throw new NotFoundException('Student photo not uploaded');
+        }
+        const buffer = await this.storage.readPrivateObject(user.photoObjectKey);
+        return { buffer, mimeType: user.photoMimeType };
       },
     );
   }

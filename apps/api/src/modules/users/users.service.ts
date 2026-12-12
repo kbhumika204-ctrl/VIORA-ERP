@@ -22,6 +22,10 @@ const SAFE_USER_SELECT = {
   email: true,
   fullName: true,
   phone: true,
+  fatherName: true,
+  motherName: true,
+  parentPhone: true,
+  photoObjectKey: true,
   status: true,
   lastLoginAt: true,
   createdAt: true,
@@ -47,8 +51,8 @@ export class UsersService {
         branchId: actor.branchId,
         role: actor.roleCode,
       },
-      async (tx) =>
-        tx.user.findMany({
+      async (tx) => {
+        const rows = await tx.user.findMany({
           where: {
             tenantId: actor.tenantId,
             ...(query?.branchId ? { branchId: query.branchId } : {}),
@@ -67,7 +71,12 @@ export class UsersService {
           },
           orderBy: { createdAt: 'desc' },
           select: SAFE_USER_SELECT,
-        }),
+        });
+        return rows.map(({ photoObjectKey, ...u }) => ({
+          ...u,
+          hasPhoto: Boolean(photoObjectKey),
+        }));
+      },
     );
   }
 

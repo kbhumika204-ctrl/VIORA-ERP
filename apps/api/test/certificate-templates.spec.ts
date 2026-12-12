@@ -112,9 +112,13 @@ describe('Center Certificate Templates & Signatures', () => {
     const branchAdmin: AuthenticatedUser = {
       userId: '11111111-1111-1111-1111-111111111111',
       tenantId: '22222222-2222-2222-2222-222222222222',
+      tenantSlug: 'demo-institute',
       branchId: '33333333-3333-3333-3333-333333333333',
+      roleId: '55555555-5555-5555-5555-555555555555',
       roleCode: 'BRANCH_ADMIN',
       email: 'admin@center.test',
+      fullName: 'Branch Admin',
+      tokenVersion: 1,
       permissions: ['certificates:read', 'certificates:write'],
     };
 

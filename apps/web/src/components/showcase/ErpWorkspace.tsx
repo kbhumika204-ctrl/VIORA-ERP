@@ -365,13 +365,13 @@ export function ErpWorkspace() {
       ]}
     >
       {activeNav === 'dashboard' && session.user.roleCode === 'STUDENT' ? (
-        <StudentPortalPage initialTab="overview" />
+        <StudentPortalPage key="student-dashboard" initialTab="overview" />
       ) : activeNav === 'student_portal' &&
         canAccessNavItem('student_portal', session.user.roleCode) ? (
-        <StudentPortalPage initialTab="overview" />
+        <StudentPortalPage key="student-portal" initialTab="assignments" />
       ) : activeNav === 'lms' &&
         canAccessNavItem('lms', session.user.roleCode) ? (
-        <StudentPortalPage initialTab="lms" />
+        <StudentPortalPage key="student-lms" initialTab="lms" />
       ) : activeNav === 'dashboard' ? (
         <div className="space-y-5">
           {/* Row 1: Three Signature 3D KPI Cards (Live Database Counts) */}

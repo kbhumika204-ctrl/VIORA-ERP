@@ -8,9 +8,10 @@ import {
   Post,
   Query,
   Req,
+  Res,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Request } from 'express';
+import type { Request, Response } from 'express';
 import { PERMISSIONS } from '@erp/shared';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
 import {
@@ -48,6 +49,36 @@ export class BatchesController {
     @Query() query: ListBatchesQueryDto,
   ) {
     return this.batchesService.list(user, query);
+  }
+
+  @Get('batches/my-students')
+  @RequirePermissions(PERMISSIONS.ACADEMICS_READ)
+  @ApiOperation({
+    summary:
+      'List enrolled students with photo & parent details (scoped to faculty-assigned batches for FACULTY)',
+  })
+  listMyStudents(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.batchesService.listAssignedStudents(user, branchId);
+  }
+
+  @Get('batches/students/:studentUserId/photo')
+  @RequirePermissions(PERMISSIONS.ACADEMICS_READ)
+  @ApiOperation({
+    summary: 'Stream enrolled student profile photo (faculty/staff scoped)',
+  })
+  async streamStudentPhoto(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('studentUserId', ParseUUIDPipe) studentUserId: string,
+    @Res() res: Response,
+  ) {
+    const file = await this.batchesService.getStudentPhoto(user, studentUserId);
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(file.buffer);
   }
 
   @Get('batches/open-for-student')

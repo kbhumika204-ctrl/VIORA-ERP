@@ -7,6 +7,10 @@ export interface StudentDashboardPayload {
     fullName: string;
     email: string;
     phone: string | null;
+    fatherName: string | null;
+    motherName: string | null;
+    parentPhone: string | null;
+    hasPhoto: boolean;
     branch: { id: string; code: string; name: string; city: string | null } | null;
     role: { code: string; name: string };
   };

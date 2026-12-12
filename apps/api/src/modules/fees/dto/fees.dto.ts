@@ -68,6 +68,120 @@ export class RecordPaymentDto {
   notes?: string;
 }
 
+export const STUDENT_PAYMENT_CHANNELS = ['UPI', 'CARD', 'NET_BANKING'] as const;
+
+export class StudentPayFeeDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  admissionId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  installmentId!: string;
+
+  @ApiProperty({
+    example: 500000,
+    description: 'Payment amount in integer paise (e.g. 500000 = ₹5,000.00)',
+  })
+  @IsInt()
+  @Min(1)
+  amountPaise!: number;
+
+  @ApiPropertyOptional({ enum: STUDENT_PAYMENT_CHANNELS })
+  @IsOptional()
+  @IsIn(STUDENT_PAYMENT_CHANNELS)
+  paymentChannel?: (typeof STUDENT_PAYMENT_CHANNELS)[number];
+
+  @ApiPropertyOptional({ example: 'UTR4290184712' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  transactionReference?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  idempotencyKey?: string;
+}
+
+export class CreateRazorpayOrderDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  admissionId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  installmentId!: string;
+
+  @ApiProperty({
+    example: 500000,
+    description: 'Order amount in integer paise (e.g. 500000 = ₹5,000.00)',
+  })
+  @IsInt()
+  @Min(100)
+  amountPaise!: number;
+}
+
+export class VerifyRazorpayPaymentDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  admissionId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  installmentId!: string;
+
+  @ApiProperty({ example: 500000 })
+  @IsInt()
+  @Min(100)
+  amountPaise!: number;
+
+  @ApiProperty({ example: 'order_PqR123456' })
+  @IsString()
+  @MinLength(4)
+  @MaxLength(120)
+  razorpayOrderId!: string;
+
+  @ApiProperty({ example: 'pay_XyZ123456' })
+  @IsString()
+  @MinLength(4)
+  @MaxLength(120)
+  razorpayPaymentId!: string;
+
+  @ApiProperty({ example: 'hmac_hex_signature' })
+  @IsString()
+  @MinLength(4)
+  @MaxLength(256)
+  razorpaySignature!: string;
+}
+
+export class UpdateRazorpayConfigDto {
+  @ApiProperty({ example: 'rzp_test_1DP5mmOlF5G5ag' })
+  @IsString()
+  @MinLength(8)
+  @MaxLength(80)
+  keyId!: string;
+
+  @ApiProperty({ example: 'your_razorpay_key_secret' })
+  @IsString()
+  @MinLength(8)
+  @MaxLength(120)
+  keySecret!: string;
+
+  @ApiPropertyOptional({ example: 'your_webhook_secret' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  webhookSecret?: string;
+
+  @ApiPropertyOptional({ example: 'VIORA Institute Main Bank (HDFC)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  accountLabel?: string;
+}
+
 export class ApprovalDecisionDto {
   @ApiProperty({ enum: APPROVAL_DECISIONS })
   @IsIn(APPROVAL_DECISIONS)

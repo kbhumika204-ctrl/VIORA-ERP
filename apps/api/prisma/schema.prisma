@@ -169,12 +169,16 @@ enum BatchTestType {
 }
 
 model Tenant {
-  id        String       @id @default(uuid(7)) @db.Uuid
-  name      String       @db.VarChar(160)
-  slug      String       @unique @db.VarChar(80)
-  status    TenantStatus @default(ACTIVE)
-  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                       String       @id @default(uuid(7)) @db.Uuid
+  name                     String       @db.VarChar(160)
+  slug                     String       @unique @db.VarChar(80)
+  status                   TenantStatus @default(ACTIVE)
+  razorpayKeyId            String?      @map("razorpay_key_id") @db.VarChar(80)
+  razorpayKeySecretEnc     String?      @map("razorpay_key_secret_enc") @db.Text
+  razorpayWebhookSecretEnc String?      @map("razorpay_webhook_secret_enc") @db.Text
+  razorpayAccountLabel     String?      @map("razorpay_account_label") @db.VarChar(120)
+  createdAt                DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   branches          Branch[]
   roles             Role[]
@@ -292,9 +296,14 @@ model User {
   branchId     String?    @map("branch_id") @db.Uuid
   roleId       String     @map("role_id") @db.Uuid
   email        String     @db.VarChar(255)
-  fullName     String     @map("full_name") @db.VarChar(160)
-  phone        String?    @db.VarChar(32)
-  passwordHash String     @map("password_hash") @db.Text
+  fullName       String     @map("full_name") @db.VarChar(160)
+  phone          String?    @db.VarChar(32)
+  fatherName     String?    @map("father_name") @db.VarChar(160)
+  motherName     String?    @map("mother_name") @db.VarChar(160)
+  parentPhone    String?    @map("parent_phone") @db.VarChar(32)
+  photoObjectKey String?    @map("photo_object_key") @db.VarChar(500)
+  photoMimeType  String?    @map("photo_mime_type") @db.VarChar(80)
+  passwordHash   String     @map("password_hash") @db.Text
   status       UserStatus @default(ACTIVE)
   tokenVersion Int        @default(0) @map("token_version")
   lastLoginAt  DateTime?  @map("last_login_at") @db.Timestamptz(3)
