@@ -34,7 +34,9 @@ async function bootstrap(): Promise<void> {
   const configService = app.get(ConfigService<AppEnv, true>);
 
   const apiPrefix = configService.get('API_PREFIX', { infer: true });
-  const port = configService.get('API_PORT', { infer: true });
+  const port =
+    configService.get('PORT', { infer: true }) ??
+    configService.get('API_PORT', { infer: true });
   const corsOrigin = configService.get('CORS_ORIGIN', { infer: true });
   const appName = configService.get('APP_NAME', { infer: true });
   const appVersion = configService.get('APP_VERSION', { infer: true });
@@ -67,7 +69,7 @@ async function bootstrap(): Promise<void> {
     SwaggerModule.setup('api/docs', app, documentFactory);
   }
 
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
 }
 
 void bootstrap();

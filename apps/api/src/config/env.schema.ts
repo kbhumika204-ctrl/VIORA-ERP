@@ -5,6 +5,7 @@ export const envSchema = z.object({
   APP_NAME: z.string().default('Computer Institute ERP'),
   APP_VERSION: z.string().default('0.1.0'),
   API_PORT: z.coerce.number().int().positive().default(4000),
+  PORT: z.coerce.number().int().positive().optional(),
   API_PREFIX: z.string().default('api/v1'),
   CORS_ORIGIN: z.string().default('http://localhost:3000'),
 
