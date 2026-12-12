@@ -20,8 +20,9 @@ const nextConfig: NextConfig = {
     ];
   },
   async rewrites() {
-    const backendOrigin =
-      process.env.INTERNAL_API_ORIGIN ?? 'http://localhost:4000';
+    const backendOrigin = (
+      process.env.INTERNAL_API_ORIGIN ?? 'http://localhost:4000'
+    ).replace(/\/+$/, '');
     return [
       {
         source: '/api/v1/:path*',
