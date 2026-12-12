@@ -1,0 +1,37 @@
+Proprietary Software License
+
+Copyright (c) 2026 Bhumika .S. Kothari. All Rights Reserved.
+
+This software and all associated source code, documentation, database schemas,
+configurations, and design assets ("Software") for VIORA – Computer Institute ERP
+are proprietary and confidential.
+
+1. Ownership and Restrictions
+No license or right is granted to any person or entity except as expressly
+agreed in a separate written agreement signed by the Copyright Holder. Without
+prior written authorization from the Copyright Holder, you may NOT:
+  a) Copy, reproduce, distribute, publish, or share the Software in whole or
+     in part, through any medium;
+  b) Modify, adapt, translate, or create derivative works based on the Software;
+  c) Sublicense, sell, rent, lease, or otherwise transfer rights to the Software;
+  d) Reverse engineer, decompile, disassemble, or attempt to derive the source
+     code or underlying architecture of the Software, except to the extent
+     expressly permitted by applicable law;
+  e) Use the Software, in whole or in part, for any commercial, production, or
+     third-party purpose without a valid written license agreement.
+
+2. Confidentiality
+All non-public source code, credentials, architecture documents, and client
+data contained within or accessed by this Software are confidential. Any
+authorized recipient must protect this material using at least reasonable care
+and must not disclose it to unauthorized third parties.
+
+3. Disclaimer of Warranty and Limitation of Liability
+UNLESS OTHERWISE AGREED IN WRITING, THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT
+WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM,
+DAMAGES, OR OTHER LIABILITY ARISING FROM THE USE OF OR INABILITY TO USE THIS
+SOFTWARE.
+
+For licensing inquiries or written permission, contact the Copyright Holder.
