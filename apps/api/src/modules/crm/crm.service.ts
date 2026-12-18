@@ -23,6 +23,21 @@ export function normalizeInquiryPhone(rawPhone: string): string {
   return digits.length > 10 ? digits.slice(-10) : digits;
 }
 
+export function normalizeOptionalText(value?: string | null): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+function parseOptionalDateOnly(value?: string | null): Date | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new BadRequestException('Invalid demoScheduledDate');
+  }
+  return parsed;
+}
+
 const INQUIRY_SELECT = {
   id: true,
   tenantId: true,
@@ -34,7 +49,13 @@ const INQUIRY_SELECT = {
   studentName: true,
   phone: true,
   normalizedPhone: true,
+  alternatePhone: true,
   email: true,
+  areaLocality: true,
+  educationStatus: true,
+  preferredBatchTiming: true,
+  demoScheduled: true,
+  demoScheduledDate: true,
   source: true,
   status: true,
   inquiryDate: true,
@@ -329,6 +350,15 @@ export class CrmService {
                     { studentName: { contains: search, mode: 'insensitive' } },
                     { phone: { contains: search, mode: 'insensitive' } },
                     {
+                      alternatePhone: {
+                        contains: search,
+                        mode: 'insensitive',
+                      },
+                    },
+                    {
+                      areaLocality: { contains: search, mode: 'insensitive' },
+                    },
+                    {
                       inquiryNumber: { contains: search, mode: 'insensitive' },
                     },
                     { notes: { contains: search, mode: 'insensitive' } },
@@ -423,8 +453,21 @@ export class CrmService {
       );
     }
 
+    if (
+      actor.roleCode !== 'SUPER_ADMIN' &&
+      dto.assignedCounselorId &&
+      dto.assignedCounselorId !== actor.userId
+    ) {
+      throw new ForbiddenException(
+        'Only SUPER_ADMIN can assign an inquiry to another counselor',
+      );
+    }
+
     const normalizedPhone = normalizeInquiryPhone(dto.phone);
-    const assignedCounselorId = dto.assignedCounselorId ?? actor.userId;
+    const assignedCounselorId =
+      actor.roleCode === 'SUPER_ADMIN'
+        ? (dto.assignedCounselorId ?? actor.userId)
+        : actor.userId;
 
     return this.prisma.withRlsContext(
       {
@@ -498,6 +541,10 @@ export class CrmService {
         const nextFollowUpAt = dto.nextFollowUpAt
           ? new Date(dto.nextFollowUpAt)
           : null;
+        const demoScheduled = Boolean(dto.demoScheduled);
+        const demoScheduledDate = demoScheduled
+          ? parseOptionalDateOnly(dto.demoScheduledDate)
+          : null;
 
         const created = await tx.inquiry.create({
           data: {
@@ -510,7 +557,13 @@ export class CrmService {
             studentName: dto.studentName.trim(),
             phone: dto.phone.trim(),
             normalizedPhone,
+            alternatePhone: normalizeOptionalText(dto.alternatePhone),
             email: dto.email?.trim().toLowerCase() || null,
+            areaLocality: normalizeOptionalText(dto.areaLocality),
+            educationStatus: normalizeOptionalText(dto.educationStatus),
+            preferredBatchTiming: normalizeOptionalText(dto.preferredBatchTiming),
+            demoScheduled,
+            demoScheduledDate,
             source: dto.source ?? 'WALK_IN',
             status: 'NEW',
             inquiryDate: dto.inquiryDate
@@ -604,6 +657,15 @@ export class CrmService {
             'Converted inquiry stage cannot be reverted manually',
           );
         }
+        if (
+          actor.roleCode !== 'SUPER_ADMIN' &&
+          dto.assignedCounselorId !== undefined &&
+          dto.assignedCounselorId !== existing.assignedCounselorId
+        ) {
+          throw new ForbiddenException(
+            'Only SUPER_ADMIN can edit or reassign the assigned counselor',
+          );
+        }
 
         if (dto.assignedCounselorId) {
           const counselor = await tx.user.findFirst({
@@ -633,8 +695,40 @@ export class CrmService {
             ...(dto.studentName !== undefined
               ? { studentName: dto.studentName.trim() }
               : {}),
+            ...(dto.alternatePhone !== undefined
+              ? { alternatePhone: normalizeOptionalText(dto.alternatePhone) }
+              : {}),
             ...(dto.email !== undefined
-              ? { email: dto.email.trim().toLowerCase() || null }
+              ? { email: dto.email ? dto.email.trim().toLowerCase() || null : null }
+              : {}),
+            ...(dto.areaLocality !== undefined
+              ? { areaLocality: normalizeOptionalText(dto.areaLocality) }
+              : {}),
+            ...(dto.educationStatus !== undefined
+              ? { educationStatus: normalizeOptionalText(dto.educationStatus) }
+              : {}),
+            ...(dto.preferredBatchTiming !== undefined
+              ? {
+                  preferredBatchTiming: normalizeOptionalText(
+                    dto.preferredBatchTiming,
+                  ),
+                }
+              : {}),
+            ...(dto.demoScheduled !== undefined
+              ? {
+                  demoScheduled: dto.demoScheduled,
+                  ...(dto.demoScheduled === false
+                    ? { demoScheduledDate: null }
+                    : {}),
+                }
+              : {}),
+            ...(dto.demoScheduledDate !== undefined &&
+            dto.demoScheduled !== false
+              ? {
+                  demoScheduledDate: parseOptionalDateOnly(
+                    dto.demoScheduledDate,
+                  ),
+                }
               : {}),
             ...(dto.interestedCourseId !== undefined
               ? { interestedCourseId: dto.interestedCourseId }

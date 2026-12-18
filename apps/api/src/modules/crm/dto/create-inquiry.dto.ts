@@ -1,13 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsDateString,
   IsEmail,
   IsIn,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 export const INQUIRY_SOURCES = [
@@ -28,6 +31,29 @@ export const INQUIRY_STATUSES = [
   'LOST',
 ] as const;
 
+export const INQUIRY_LEAD_STATUS_OUTCOMES = [
+  'Hot - Ready to Join',
+  'Warm - Demo Requested',
+  'Cold - Fee/Time Issue',
+  'Just Enquiring',
+] as const;
+
+export const INQUIRY_EDUCATION_STATUSES = [
+  '10th/12th',
+  'College Student',
+  'Graduate / Job Seeker',
+  'Working',
+] as const;
+
+export const INQUIRY_BATCH_TIMINGS = [
+  'Morning',
+  'Afternoon',
+  'Evening',
+  'Weekend',
+] as const;
+
+export const TEN_DIGIT_MOBILE_REGEX = /^(?:\+?91[\s-]?)?\d{5}[\s-]?\d{5}$/;
+
 export class CreateInquiryDto {
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
@@ -46,11 +72,51 @@ export class CreateInquiryDto {
   @MaxLength(32)
   phone!: string;
 
+  @ApiPropertyOptional({ example: '+91 9876543211' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined && v !== null && v !== '')
+  @IsString()
+  @MaxLength(32)
+  @Matches(TEN_DIGIT_MOBILE_REGEX, {
+    message: 'Alternate / Parent phone must be a 10-digit mobile number',
+  })
+  alternatePhone?: string;
+
   @ApiPropertyOptional({ example: 'rutuja@example.com' })
   @IsOptional()
+  @ValidateIf((_, v) => v !== undefined && v !== null && v !== '')
   @IsEmail()
   @MaxLength(255)
   email?: string;
+
+  @ApiPropertyOptional({ example: 'Umbergaon, Station Road' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  areaLocality?: string;
+
+  @ApiPropertyOptional({ enum: INQUIRY_EDUCATION_STATUSES })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined && v !== null && v !== '')
+  @IsIn(INQUIRY_EDUCATION_STATUSES)
+  educationStatus?: (typeof INQUIRY_EDUCATION_STATUSES)[number];
+
+  @ApiPropertyOptional({ enum: INQUIRY_BATCH_TIMINGS })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined && v !== null && v !== '')
+  @IsIn(INQUIRY_BATCH_TIMINGS)
+  preferredBatchTiming?: (typeof INQUIRY_BATCH_TIMINGS)[number];
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  demoScheduled?: boolean;
+
+  @ApiPropertyOptional({ example: '2026-12-20' })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined && v !== null && v !== '')
+  @IsDateString()
+  demoScheduledDate?: string;
 
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()

@@ -292,15 +292,27 @@ describe('Phase 4 — CRM, Inquiries, Follow-ups, Admissions, Fee Plans & Secure
         interestedCourseId: courseId,
         source: 'WALK_IN',
         assignedCounselorId: counselor1Id,
+        alternatePhone: '+91 9876543299',
+        areaLocality: 'Umbergaon, Station Road',
+        educationStatus: 'Graduate / Job Seeker',
+        preferredBatchTiming: 'Morning',
+        demoScheduled: true,
+        demoScheduledDate: '2026-12-20',
         nextFollowUpAt: todayFollowUp.toISOString(),
         notes: 'Interested in morning Python cohort',
-        outcome: 'Brochure shared',
+        outcome: 'Hot - Ready to Join',
       })
       .expect(201);
 
     inquiry1Id = inq1Res.body.id;
     expect(inq1Res.body.status).toBe('NEW');
     expect(inq1Res.body.normalizedPhone).toBe('9876543210');
+    expect(inq1Res.body.alternatePhone).toBe('+91 9876543299');
+    expect(inq1Res.body.areaLocality).toBe('Umbergaon, Station Road');
+    expect(inq1Res.body.educationStatus).toBe('Graduate / Job Seeker');
+    expect(inq1Res.body.preferredBatchTiming).toBe('Morning');
+    expect(inq1Res.body.demoScheduled).toBe(true);
+    expect(inq1Res.body.outcome).toBe('Hot - Ready to Join');
 
     // Duplicate normalized phone in SAME branch must fail with 409
     await request(app.getHttpServer())
@@ -366,10 +378,17 @@ describe('Phase 4 — CRM, Inquiries, Follow-ups, Admissions, Fee Plans & Secure
       overdueBucket.body.some((i: { id: string }) => i.id === inquiry2Id),
     ).toBe(true);
 
-    // Reassign Inquiry 1 to Counselor 2
+    // Non-SUPER_ADMIN Counselor cannot reassign Inquiry 1 to another counselor
     await request(app.getHttpServer())
       .patch(`/api/v1/crm/inquiries/${inquiry1Id}`)
       .set('Authorization', `Bearer ${counselor1Token}`)
+      .send({ assignedCounselorId: counselor2Id })
+      .expect(403);
+
+    // SUPER_ADMIN can reassign Inquiry 1 to Counselor 2
+    await request(app.getHttpServer())
+      .patch(`/api/v1/crm/inquiries/${inquiry1Id}`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
       .send({ assignedCounselorId: counselor2Id })
       .expect(200);
 

@@ -289,3 +289,35 @@ export class ListFeesQueryDto {
   @MaxLength(120)
   search?: string;
 }
+
+export class UpsertFeeReceiptTemplateDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  branchId?: string;
+
+  @ApiPropertyOptional({ example: 'Main Center Official Fee Receipt Format' })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  name?: string;
+
+  @ApiPropertyOptional({ example: 'Dr. Bhumika Kothari' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  signatoryName?: string;
+
+  @ApiPropertyOptional({ example: 'Authorized Signatory' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  signatoryTitle?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  termsAndConditions?: string;
+}

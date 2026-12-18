@@ -6,6 +6,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -16,6 +17,8 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
+import { validateTemplateImageUpload } from '../../common/storage/file-security.util';
+import { LocalPrivateStorageAdapter } from '../../common/storage/local-private-storage.adapter';
 import { AppEnv } from '../../config/env.schema';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService, RecordAuditEntry } from '../audit/audit.service';
@@ -29,9 +32,13 @@ import {
   RecordPaymentDto,
   StudentPayFeeDto,
   UpdateRazorpayConfigDto,
+  UpsertFeeReceiptTemplateDto,
   VerifyRazorpayPaymentDto,
 } from './dto/fees.dto';
-import { buildFeeReceiptPdf } from './receipt-pdf.util';
+import {
+  buildFeeReceiptPdf,
+  DEFAULT_RECEIPT_TERMS,
+} from './receipt-pdf.util';
 
 export function getIndianFinancialYear(date: Date): string {
   const year = date.getFullYear();
@@ -56,6 +63,7 @@ export class FeesService {
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
     @Optional() private readonly config?: ConfigService<AppEnv, true>,
+    @Optional() private readonly storage?: LocalPrivateStorageAdapter,
   ) {}
 
   private async recordAudit(actor: AuthenticatedUser, entry: RecordAuditEntry) {
@@ -1100,7 +1108,7 @@ export class FeesService {
     );
   }
 
-  async getReceiptPdf(actor: AuthenticatedUser, receiptId: string) {
+  private async loadReceiptFullData(actor: AuthenticatedUser, receiptId: string) {
     return this.prisma.withRlsContext(
       {
         tenantId: actor.tenantId,
@@ -1119,6 +1127,8 @@ export class FeesService {
           },
           select: {
             id: true,
+            branchId: true,
+            admissionId: true,
             receiptNumber: true,
             financialYear: true,
             amountPaise: true,
@@ -1134,8 +1144,9 @@ export class FeesService {
                 admissionNumber: true,
                 studentName: true,
                 phone: true,
-                course: { select: { name: true } },
-                batch: { select: { name: true } },
+                netFeeTotal: true,
+                course: { select: { name: true, code: true } },
+                batch: { select: { name: true, code: true } },
               },
             },
             payment: {
@@ -1149,32 +1160,615 @@ export class FeesService {
         if (!receipt) {
           throw new NotFoundException('Fee receipt not found');
         }
+        if (actor.roleCode !== 'STUDENT') {
+          this.assertBranchScope(actor, receipt.branchId);
+        }
 
-        const buffer = buildFeeReceiptPdf({
-          tenantName: receipt.tenant.name,
-          branchName: receipt.branch.name,
-          branchCode: receipt.branch.code,
-          branchAddress: receipt.branch.address,
-          receiptNumber: receipt.receiptNumber,
-          financialYear: receipt.financialYear,
-          issuedAt: receipt.issuedAt,
-          studentName: receipt.admission.studentName,
-          studentPhone: receipt.admission.phone,
-          admissionNumber: receipt.admission.admissionNumber,
-          courseName: receipt.admission.course.name,
-          batchName: receipt.admission.batch.name,
-          installmentTitle: receipt.payment.installment.title,
-          paymentMethod: receipt.paymentMethod,
-          transactionReference: receipt.transactionReference,
-          amountPaise: receipt.amountPaise,
-          issuedByName: receipt.issuedBy.fullName,
-          isReversed: receipt.isReversed,
-        });
+        const [admissionReceipts, allInstallments, templateConfig] =
+          await Promise.all([
+            tx.feeReceipt.findMany({
+              where: {
+                tenantId: actor.tenantId,
+                admissionId: receipt.admissionId,
+                issuedAt: { lte: receipt.issuedAt },
+              },
+              orderBy: [{ issuedAt: 'desc' }, { sequenceNumber: 'desc' }],
+              take: 12,
+              select: {
+                id: true,
+                receiptNumber: true,
+                issuedAt: true,
+                paymentMethod: true,
+                amountPaise: true,
+                isReversed: true,
+              },
+            }),
+            tx.feeInstallment.findMany({
+              where: {
+                tenantId: actor.tenantId,
+                admissionId: receipt.admissionId,
+              },
+              orderBy: { installmentNumber: 'asc' },
+              select: {
+                id: true,
+                installmentNumber: true,
+                title: true,
+                dueDate: true,
+                amountPaise: true,
+                paidAmountPaise: true,
+                status: true,
+              },
+            }),
+            tx.feeReceiptTemplateConfig.findFirst({
+              where: {
+                tenantId: actor.tenantId,
+                branchId: receipt.branchId,
+                isActive: true,
+              },
+              select: {
+                id: true,
+                name: true,
+                templateObjectKey: true,
+                templateMimeType: true,
+                signatureObjectKey: true,
+                signatureMimeType: true,
+                signatoryName: true,
+                signatoryTitle: true,
+                termsAndConditions: true,
+              },
+            }),
+          ]);
+
+        let totalScheduledPaise = 0n;
+        let totalPaidPaise = 0n;
+        const pendingInstallments: Array<{
+          id: string;
+          installmentNumber: number;
+          title: string;
+          dueDate: Date;
+          remainingPaise: bigint;
+        }> = [];
+
+        for (const inst of allInstallments) {
+          if (inst.status !== 'WAIVED') {
+            totalScheduledPaise += inst.amountPaise;
+          }
+          totalPaidPaise += inst.paidAmountPaise;
+          if (inst.status === 'PENDING' || inst.status === 'PARTIAL') {
+            const remainingPaise =
+              inst.amountPaise > inst.paidAmountPaise
+                ? inst.amountPaise - inst.paidAmountPaise
+                : 0n;
+            if (remainingPaise > 0n) {
+              pendingInstallments.push({
+                id: inst.id,
+                installmentNumber: inst.installmentNumber,
+                title: inst.title,
+                dueDate: inst.dueDate,
+                remainingPaise,
+              });
+            }
+          }
+        }
+
+        const netFeePaise =
+          totalScheduledPaise > 0n
+            ? totalScheduledPaise
+            : BigInt(Math.round(Number(receipt.admission.netFeeTotal) * 100));
+        const balanceDuePaise =
+          netFeePaise > totalPaidPaise ? netFeePaise - totalPaidPaise : 0n;
 
         return {
-          filename: `${receipt.receiptNumber}.pdf`,
-          buffer,
+          receipt,
+          admissionReceipts,
+          pendingInstallments,
+          templateConfig,
+          netFeePaise,
+          totalPaidPaise,
+          balanceDuePaise,
         };
+      },
+    );
+  }
+
+  async getReceiptPreview(actor: AuthenticatedUser, receiptId: string) {
+    const full = await this.loadReceiptFullData(actor, receiptId);
+    const { receipt, admissionReceipts, pendingInstallments, templateConfig } =
+      full;
+
+    return {
+      id: receipt.id,
+      receiptNumber: receipt.receiptNumber,
+      financialYear: receipt.financialYear,
+      issuedAt: receipt.issuedAt,
+      isReversed: receipt.isReversed,
+      tenantName: receipt.tenant.name,
+      branch: receipt.branch,
+      issuedByName: receipt.issuedBy.fullName,
+      studentName: receipt.admission.studentName,
+      studentPhone: receipt.admission.phone,
+      admissionNumber: receipt.admission.admissionNumber,
+      courseName: receipt.admission.course.name,
+      courseCode: receipt.admission.course.code,
+      batchName: receipt.admission.batch.name,
+      batchCode: receipt.admission.batch.code,
+      installmentTitle: receipt.payment.installment.title,
+      paymentMethod: receipt.paymentMethod,
+      transactionReference: receipt.transactionReference,
+      amountRupees: paiseToRupeesNumber(receipt.amountPaise),
+      netFeeRupees: paiseToRupeesNumber(full.netFeePaise),
+      totalPaidRupees: paiseToRupeesNumber(full.totalPaidPaise),
+      balanceDueRupees: paiseToRupeesNumber(full.balanceDuePaise),
+      paymentHistory: admissionReceipts.map((row) => ({
+        id: row.id,
+        receiptNumber: row.receiptNumber,
+        issuedAt: row.issuedAt,
+        paymentMethod: row.paymentMethod,
+        amountRupees: paiseToRupeesNumber(row.amountPaise),
+        isReversed: row.isReversed,
+        isCurrent: row.id === receipt.id,
+      })),
+      pendingInstallments: pendingInstallments.map((inst) => ({
+        id: inst.id,
+        installmentNumber: inst.installmentNumber,
+        title: inst.title,
+        dueDate: inst.dueDate,
+        remainingRupees: paiseToRupeesNumber(inst.remainingPaise),
+      })),
+      termsAndConditions:
+        templateConfig?.termsAndConditions?.trim() || DEFAULT_RECEIPT_TERMS,
+      signatoryName:
+        templateConfig?.signatoryName?.trim() || receipt.issuedBy.fullName,
+      signatoryTitle:
+        templateConfig?.signatoryTitle?.trim() || 'Authorized Signatory',
+      templateConfigId: templateConfig?.id ?? null,
+      hasTemplateImage: Boolean(templateConfig?.templateObjectKey),
+      hasSignatureImage: Boolean(templateConfig?.signatureObjectKey),
+    };
+  }
+
+  async getReceiptPdf(actor: AuthenticatedUser, receiptId: string) {
+    const full = await this.loadReceiptFullData(actor, receiptId);
+    const { receipt, admissionReceipts, pendingInstallments, templateConfig } =
+      full;
+
+    const storage = this.storage;
+    const [templateBuffer, signatureBuffer] = await Promise.all([
+      templateConfig?.templateObjectKey && storage
+        ? storage
+            .readPrivateObject(templateConfig.templateObjectKey)
+            .catch(() => null)
+        : Promise.resolve(null),
+      templateConfig?.signatureObjectKey && storage
+        ? storage
+            .readPrivateObject(templateConfig.signatureObjectKey)
+            .catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const buffer = buildFeeReceiptPdf({
+      tenantName: receipt.tenant.name,
+      branchName: receipt.branch.name,
+      branchCode: receipt.branch.code,
+      branchAddress: receipt.branch.address,
+      receiptNumber: receipt.receiptNumber,
+      financialYear: receipt.financialYear,
+      issuedAt: receipt.issuedAt,
+      studentName: receipt.admission.studentName,
+      studentPhone: receipt.admission.phone,
+      admissionNumber: receipt.admission.admissionNumber,
+      courseName: receipt.admission.course.name,
+      batchName: receipt.admission.batch.name,
+      installmentTitle: receipt.payment.installment.title,
+      paymentMethod: receipt.paymentMethod,
+      transactionReference: receipt.transactionReference,
+      amountPaise: receipt.amountPaise,
+      netFeePaise: full.netFeePaise,
+      totalPaidPaise: full.totalPaidPaise,
+      balanceDuePaise: full.balanceDuePaise,
+      issuedByName: receipt.issuedBy.fullName,
+      isReversed: receipt.isReversed,
+      paymentHistory: admissionReceipts.map((row) => ({
+        receiptNumber: row.receiptNumber,
+        issuedAt: row.issuedAt,
+        paymentMethod: row.paymentMethod,
+        amountPaise: row.amountPaise,
+        isReversed: row.isReversed,
+        isCurrent: row.id === receipt.id,
+      })),
+      pendingInstallments: pendingInstallments.map((inst) => ({
+        installmentNumber: inst.installmentNumber,
+        title: inst.title,
+        dueDate: inst.dueDate,
+        remainingPaise: inst.remainingPaise,
+      })),
+      termsAndConditions:
+        templateConfig?.termsAndConditions?.trim() || DEFAULT_RECEIPT_TERMS,
+      signatoryName: templateConfig?.signatoryName,
+      signatoryTitle: templateConfig?.signatoryTitle,
+      templateImage:
+        templateBuffer && templateConfig?.templateMimeType
+          ? { buffer: templateBuffer, mimeType: templateConfig.templateMimeType }
+          : null,
+      signatureImage:
+        signatureBuffer && templateConfig?.signatureMimeType
+          ? {
+              buffer: signatureBuffer,
+              mimeType: templateConfig.signatureMimeType,
+            }
+          : null,
+    });
+
+    return {
+      filename: `${receipt.receiptNumber}.pdf`,
+      buffer,
+    };
+  }
+
+  async listReceiptTemplates(actor: AuthenticatedUser, branchId?: string) {
+    this.assertBranchScope(actor, branchId);
+    const scopedBranchId =
+      actor.roleCode === 'SUPER_ADMIN'
+        ? branchId
+        : (actor.branchId ?? undefined);
+
+    return this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) =>
+        tx.feeReceiptTemplateConfig.findMany({
+          where: {
+            tenantId: actor.tenantId,
+            ...(scopedBranchId ? { branchId: scopedBranchId } : {}),
+          },
+          orderBy: { updatedAt: 'desc' },
+          select: {
+            id: true,
+            branchId: true,
+            name: true,
+            templateFileName: true,
+            templateMimeType: true,
+            signatureFileName: true,
+            signatureMimeType: true,
+            signatoryName: true,
+            signatoryTitle: true,
+            termsAndConditions: true,
+            isActive: true,
+            updatedAt: true,
+            branch: { select: { id: true, code: true, name: true } },
+            uploadedBy: { select: { id: true, fullName: true } },
+          },
+        }),
+    );
+  }
+
+  async upsertReceiptTemplate(
+    actor: AuthenticatedUser,
+    dto: UpsertFeeReceiptTemplateDto,
+    files: {
+      templateFile?: Array<{
+        buffer: Buffer;
+        mimetype: string;
+        originalname: string;
+        size: number;
+      }>;
+      signatureFile?: Array<{
+        buffer: Buffer;
+        mimetype: string;
+        originalname: string;
+        size: number;
+      }>;
+    },
+    ipAddress?: string,
+  ) {
+    if (!canApproveFinancialDecisions(actor.roleCode)) {
+      throw new ForbiddenException(
+        'Only Super Admin or Branch Admin can manage fee receipt formats',
+      );
+    }
+
+    this.assertBranchScope(actor, dto.branchId);
+    const targetBranchId =
+      actor.roleCode === 'SUPER_ADMIN'
+        ? (dto.branchId ?? actor.branchId)
+        : actor.branchId;
+    if (!targetBranchId) {
+      throw new BadRequestException('branchId is required');
+    }
+
+    const templateUpload = files.templateFile?.[0];
+    const signatureUpload = files.signatureFile?.[0];
+    const validatedTemplate = templateUpload
+      ? validateTemplateImageUpload(templateUpload, 'Receipt format')
+      : null;
+    const validatedSignature = signatureUpload
+      ? validateTemplateImageUpload(signatureUpload, 'Digital signature')
+      : null;
+
+    if (!this.storage) {
+      throw new BadRequestException('Private file storage adapter unavailable');
+    }
+    const storage = this.storage;
+
+    return this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        const branch = await tx.branch.findFirst({
+          where: { id: targetBranchId, tenantId: actor.tenantId },
+          select: { id: true, name: true, code: true },
+        });
+        if (!branch) {
+          throw new NotFoundException('Branch not found');
+        }
+
+        const existing = await tx.feeReceiptTemplateConfig.findUnique({
+          where: { branchId: branch.id },
+        });
+
+        let templateObjectKey = existing?.templateObjectKey ?? null;
+        let templateMimeType = existing?.templateMimeType ?? null;
+        let templateFileName = existing?.templateFileName ?? null;
+        if (templateUpload && validatedTemplate) {
+          const nextKey = `receipt-templates/${actor.tenantId}/${branch.id}/format-${randomUUID()}.${validatedTemplate.ext}`;
+          await storage.uploadPrivateObject({
+            key: nextKey,
+            body: templateUpload.buffer,
+            contentType: templateUpload.mimetype,
+          });
+          if (existing?.templateObjectKey) {
+            await storage.deleteObject(existing.templateObjectKey);
+          }
+          templateObjectKey = nextKey;
+          templateMimeType = templateUpload.mimetype;
+          templateFileName = validatedTemplate.sanitizedName;
+        }
+
+        let signatureObjectKey = existing?.signatureObjectKey ?? null;
+        let signatureMimeType = existing?.signatureMimeType ?? null;
+        let signatureFileName = existing?.signatureFileName ?? null;
+        if (signatureUpload && validatedSignature) {
+          const nextKey = `receipt-templates/${actor.tenantId}/${branch.id}/signature-${randomUUID()}.${validatedSignature.ext}`;
+          await storage.uploadPrivateObject({
+            key: nextKey,
+            body: signatureUpload.buffer,
+            contentType: signatureUpload.mimetype,
+          });
+          if (existing?.signatureObjectKey) {
+            await storage.deleteObject(existing.signatureObjectKey);
+          }
+          signatureObjectKey = nextKey;
+          signatureMimeType = signatureUpload.mimetype;
+          signatureFileName = validatedSignature.sanitizedName;
+        }
+
+        const name =
+          dto.name?.trim() ||
+          existing?.name ||
+          `${branch.code} Official Fee Receipt Format`;
+        const signatoryName =
+          dto.signatoryName !== undefined
+            ? dto.signatoryName.trim() || null
+            : (existing?.signatoryName ?? null);
+        const signatoryTitle =
+          dto.signatoryTitle !== undefined
+            ? dto.signatoryTitle.trim() || null
+            : (existing?.signatoryTitle ?? null);
+        const termsAndConditions =
+          dto.termsAndConditions !== undefined
+            ? dto.termsAndConditions.trim() || null
+            : (existing?.termsAndConditions ?? null);
+
+        const saved = existing
+          ? await tx.feeReceiptTemplateConfig.update({
+              where: { id: existing.id },
+              data: {
+                name,
+                templateObjectKey,
+                templateMimeType,
+                templateFileName,
+                signatureObjectKey,
+                signatureMimeType,
+                signatureFileName,
+                signatoryName,
+                signatoryTitle,
+                termsAndConditions,
+                isActive: true,
+                uploadedByUserId: actor.userId,
+              },
+              select: {
+                id: true,
+                branchId: true,
+                name: true,
+                templateFileName: true,
+                templateMimeType: true,
+                signatureFileName: true,
+                signatureMimeType: true,
+                signatoryName: true,
+                signatoryTitle: true,
+                termsAndConditions: true,
+                isActive: true,
+                updatedAt: true,
+                branch: { select: { id: true, code: true, name: true } },
+                uploadedBy: { select: { id: true, fullName: true } },
+              },
+            })
+          : await tx.feeReceiptTemplateConfig.create({
+              data: {
+                tenantId: actor.tenantId,
+                branchId: branch.id,
+                name,
+                templateObjectKey,
+                templateMimeType,
+                templateFileName,
+                signatureObjectKey,
+                signatureMimeType,
+                signatureFileName,
+                signatoryName,
+                signatoryTitle,
+                termsAndConditions,
+                isActive: true,
+                uploadedByUserId: actor.userId,
+              },
+              select: {
+                id: true,
+                branchId: true,
+                name: true,
+                templateFileName: true,
+                templateMimeType: true,
+                signatureFileName: true,
+                signatureMimeType: true,
+                signatoryName: true,
+                signatoryTitle: true,
+                termsAndConditions: true,
+                isActive: true,
+                updatedAt: true,
+                branch: { select: { id: true, code: true, name: true } },
+                uploadedBy: { select: { id: true, fullName: true } },
+              },
+            });
+
+        await this.auditService.recordWithClient(tx, {
+          tenantId: actor.tenantId,
+          branchId: branch.id,
+          actorUserId: actor.userId,
+          action: 'FEE_RECEIPT_TEMPLATE_UPSERTED',
+          resourceType: 'fee_receipt_template_configs',
+          resourceId: saved.id,
+          metadata: {
+            hasTemplateFile: Boolean(templateObjectKey),
+            hasSignatureFile: Boolean(signatureObjectKey),
+            hasCustomTerms: Boolean(termsAndConditions),
+          },
+          ipAddress,
+        });
+
+        return saved;
+      },
+    );
+  }
+
+  async getReceiptTemplateAsset(
+    actor: AuthenticatedUser,
+    templateId: string,
+    kind: 'template' | 'signature',
+  ) {
+    if (!this.storage) {
+      throw new NotFoundException('Storage unavailable');
+    }
+    const storage = this.storage;
+
+    const record = await this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) =>
+        tx.feeReceiptTemplateConfig.findFirst({
+          where: { id: templateId, tenantId: actor.tenantId },
+          select: {
+            branchId: true,
+            templateObjectKey: true,
+            templateMimeType: true,
+            templateFileName: true,
+            signatureObjectKey: true,
+            signatureMimeType: true,
+            signatureFileName: true,
+          },
+        }),
+    );
+
+    if (!record) {
+      throw new NotFoundException('Fee receipt template not found');
+    }
+    if (actor.roleCode !== 'STUDENT') {
+      this.assertBranchScope(actor, record.branchId);
+    }
+
+    const objectKey =
+      kind === 'template' ? record.templateObjectKey : record.signatureObjectKey;
+    const mimeType =
+      kind === 'template' ? record.templateMimeType : record.signatureMimeType;
+    const fileName =
+      kind === 'template' ? record.templateFileName : record.signatureFileName;
+
+    if (!objectKey || !mimeType) {
+      throw new NotFoundException(`No ${kind} uploaded for this receipt format`);
+    }
+
+    const buffer = await storage.readPrivateObject(objectKey);
+    return {
+      buffer,
+      mimeType,
+      fileName: fileName || `${kind}.png`,
+    };
+  }
+
+  async deleteReceiptTemplate(
+    actor: AuthenticatedUser,
+    templateId: string,
+    ipAddress?: string,
+  ) {
+    if (!canApproveFinancialDecisions(actor.roleCode)) {
+      throw new ForbiddenException(
+        'Only Super Admin or Branch Admin can delete fee receipt formats',
+      );
+    }
+
+    return this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        const existing = await tx.feeReceiptTemplateConfig.findFirst({
+          where: { id: templateId, tenantId: actor.tenantId },
+          select: {
+            id: true,
+            branchId: true,
+            templateObjectKey: true,
+            signatureObjectKey: true,
+          },
+        });
+        if (!existing) {
+          throw new NotFoundException('Fee receipt template not found');
+        }
+        this.assertBranchScope(actor, existing.branchId);
+
+        if (this.storage) {
+          if (existing.templateObjectKey) {
+            await this.storage.deleteObject(existing.templateObjectKey);
+          }
+          if (existing.signatureObjectKey) {
+            await this.storage.deleteObject(existing.signatureObjectKey);
+          }
+        }
+
+        await tx.feeReceiptTemplateConfig.delete({ where: { id: existing.id } });
+
+        await this.auditService.recordWithClient(tx, {
+          tenantId: actor.tenantId,
+          branchId: existing.branchId,
+          actorUserId: actor.userId,
+          action: 'FEE_RECEIPT_TEMPLATE_DELETED',
+          resourceType: 'fee_receipt_template_configs',
+          resourceId: existing.id,
+          ipAddress,
+        });
+
+        return { deleted: true };
       },
     );
   }

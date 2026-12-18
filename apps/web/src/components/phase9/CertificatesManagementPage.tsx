@@ -22,13 +22,13 @@ import { SectionHeader } from '@/components/layout/SectionHeader';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import type { BatchItem } from '@/components/phase3/BatchesManagementPage';
 import {
+  AuthAssetImage,
   Badge,
   ErrorState,
   FormField,
   SelectInput,
   TextInput,
 } from '@/components/ui';
-import { rawBlobRequest } from '@/lib/api-client';
 import { hasPermission } from '@/lib/utils';
 import { useAuth } from '@/providers/AuthProvider';
 import { useToast } from '@/providers/ToastProvider';
@@ -37,45 +37,6 @@ import type {
   CertificateTemplateConfigRecord,
   CertificateTemplateKey,
 } from './types';
-
-function AuthAssetImage({
-  path,
-  alt,
-  className,
-}: {
-  path: string | null;
-  alt: string;
-  className?: string;
-}) {
-  const { session } = useAuth();
-  const [src, setSrc] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    if (!path || !session?.accessToken) {
-      setSrc(null);
-      return;
-    }
-    let active = true;
-    let objectUrl: string | null = null;
-    void rawBlobRequest(path, session.accessToken)
-      .then((blob) => {
-        if (!active) return;
-        objectUrl = URL.createObjectURL(blob);
-        setSrc(objectUrl);
-      })
-      .catch(() => {
-        if (active) setSrc(null);
-      });
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [path, session?.accessToken]);
-
-  if (!src) return null;
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt={alt} className={className} />;
-}
 
 function DeterministicQrSvg({ value }: { value: string }) {
   // Deterministic 21x21 visual QR-style verification matrix seeded from value

@@ -1,3 +1,4 @@
+export { AuthAssetImage, type AuthAssetImageProps } from './AuthAssetImage';
 export { Badge, type BadgeProps } from './Badge';
 export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 export {

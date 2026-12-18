@@ -18,7 +18,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
-import { scanBufferForMalware } from '../../common/storage/file-security.util';
+import { validateTemplateImageUpload } from '../../common/storage/file-security.util';
 import { LocalPrivateStorageAdapter } from '../../common/storage/local-private-storage.adapter';
 import { AppEnv } from '../../config/env.schema';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -36,66 +36,6 @@ const TEMPLATE_KEYS: readonly CertificateTemplateKey[] = [
   'MODERN_EMERALD',
   'CUSTOM_UPLOAD',
 ];
-
-const MAX_CERT_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
-
-const ALLOWED_CERT_IMAGE_MIMES: Record<string, string> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-};
-
-function matchesCertImageMagicBytes(buf: Buffer, mimeType: string): boolean {
-  if (mimeType === 'image/png') {
-    return (
-      buf.length >= 8 &&
-      buf[0] === 0x89 &&
-      buf[1] === 0x50 &&
-      buf[2] === 0x4e &&
-      buf[3] === 0x47
-    );
-  }
-  if (mimeType === 'image/jpeg') {
-    return (
-      buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff
-    );
-  }
-  return false;
-}
-
-function validateCertificateImageUpload(
-  file: {
-    buffer: Buffer;
-    mimetype: string;
-    originalname: string;
-    size: number;
-  },
-  label: string,
-): { ext: string; sanitizedName: string } {
-  if (!file.buffer || file.size <= 0) {
-    throw new BadRequestException(`${label} file is empty`);
-  }
-  if (file.size > MAX_CERT_IMAGE_BYTES) {
-    throw new BadRequestException(`${label} exceeds maximum size of 5 MB`);
-  }
-  const ext = ALLOWED_CERT_IMAGE_MIMES[file.mimetype];
-  if (!ext) {
-    throw new BadRequestException(
-      `${label} must be a PNG or JPG image`,
-    );
-  }
-  if (!matchesCertImageMagicBytes(file.buffer, file.mimetype)) {
-    throw new BadRequestException(
-      `${label} file signature does not match ${file.mimetype}`,
-    );
-  }
-  scanBufferForMalware(file.buffer);
-  const sanitizedName =
-    file.originalname
-      .replace(/[/\\]/g, '_')
-      .replace(/[^a-zA-Z0-9._ -]/g, '_')
-      .slice(0, 160) || `${label.toLowerCase()}.${ext}`;
-  return { ext, sanitizedName };
-}
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -957,10 +897,10 @@ export class CertificatesService {
     const signatureUpload = files.signatureFile?.[0];
 
     const validatedTemplate = templateUpload
-      ? validateCertificateImageUpload(templateUpload, 'Certificate format')
+      ? validateTemplateImageUpload(templateUpload, 'Certificate format')
       : null;
     const validatedSignature = signatureUpload
-      ? validateCertificateImageUpload(signatureUpload, 'Signature')
+      ? validateTemplateImageUpload(signatureUpload, 'Signature')
       : null;
 
     const targetCourseId = dto.courseId?.trim() ? dto.courseId.trim() : null;

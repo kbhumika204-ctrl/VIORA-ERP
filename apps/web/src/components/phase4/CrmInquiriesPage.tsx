@@ -45,11 +45,35 @@ import { useToast } from '@/providers/ToastProvider';
 import type {
   CounselorOption,
   CrmDashboardData,
+  InquiryBatchTiming,
   InquiryDetail,
+  InquiryEducationStatus,
   InquiryItem,
+  InquiryLeadStatus,
   InquirySource,
   InquiryStatus,
 } from './types';
+
+const LEAD_STATUS_OPTIONS: ReadonlyArray<InquiryLeadStatus> = [
+  'Hot - Ready to Join',
+  'Warm - Demo Requested',
+  'Cold - Fee/Time Issue',
+  'Just Enquiring',
+];
+
+const EDUCATION_STATUS_OPTIONS: ReadonlyArray<InquiryEducationStatus> = [
+  '10th/12th',
+  'College Student',
+  'Graduate / Job Seeker',
+  'Working',
+];
+
+const BATCH_TIMING_OPTIONS: ReadonlyArray<InquiryBatchTiming> = [
+  'Morning',
+  'Afternoon',
+  'Evening',
+  'Weekend',
+];
 
 const PIPELINE_STAGES: ReadonlyArray<{
   key: InquiryStatus;
@@ -93,6 +117,27 @@ function toLocalDateTimeInput(iso: string | null): string {
   if (Number.isNaN(d.getTime())) return '';
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function toDateInput(iso: string | null): string {
+  if (!iso) return '';
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(iso);
+  if (match) return match[1];
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function formatDateOnly(iso: string | null): string {
+  if (!iso) return 'Not scheduled';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
 }
 
 function formatDateTime(iso: string | null): string {
@@ -206,12 +251,22 @@ export function CrmInquiriesPage({
   const [formBranchId, setFormBranchId] = React.useState('');
   const [formStudentName, setFormStudentName] = React.useState('');
   const [formPhone, setFormPhone] = React.useState('');
+  const [formAlternatePhone, setFormAlternatePhone] = React.useState('');
   const [formEmail, setFormEmail] = React.useState('');
+  const [formAreaLocality, setFormAreaLocality] = React.useState('');
+  const [formEducationStatus, setFormEducationStatus] = React.useState<
+    InquiryEducationStatus | ''
+  >('');
   const [formCourseId, setFormCourseId] = React.useState('');
+  const [formBatchTiming, setFormBatchTiming] = React.useState<
+    InquiryBatchTiming | ''
+  >('');
   const [formSource, setFormSource] = React.useState<InquirySource>('WALK_IN');
   const [formCounselorId, setFormCounselorId] = React.useState('');
   const [formNextFollowUpAt, setFormNextFollowUpAt] = React.useState('');
   const [formOutcome, setFormOutcome] = React.useState('');
+  const [formDemoScheduled, setFormDemoScheduled] = React.useState(false);
+  const [formDemoScheduledDate, setFormDemoScheduledDate] = React.useState('');
   const [formNotes, setFormNotes] = React.useState('');
 
   // History & Follow-up Drawer state
@@ -308,12 +363,18 @@ export function CrmInquiriesPage({
     setFormBranchId(defaultBranchId);
     setFormStudentName('');
     setFormPhone('');
+    setFormAlternatePhone('');
     setFormEmail('');
+    setFormAreaLocality('');
+    setFormEducationStatus('');
     setFormCourseId('');
+    setFormBatchTiming('');
     setFormSource('WALK_IN');
     setFormCounselorId(session?.user.id ?? '');
     setFormNextFollowUpAt('');
     setFormOutcome('');
+    setFormDemoScheduled(false);
+    setFormDemoScheduledDate('');
     setFormNotes('');
     setFormOpen(true);
   };
@@ -323,12 +384,18 @@ export function CrmInquiriesPage({
     setFormBranchId(inq.branchId);
     setFormStudentName(inq.studentName);
     setFormPhone(inq.phone);
+    setFormAlternatePhone(inq.alternatePhone ?? '');
     setFormEmail(inq.email ?? '');
+    setFormAreaLocality(inq.areaLocality ?? '');
+    setFormEducationStatus(inq.educationStatus ?? '');
     setFormCourseId(inq.interestedCourseId ?? '');
+    setFormBatchTiming(inq.preferredBatchTiming ?? '');
     setFormSource(inq.source);
     setFormCounselorId(inq.assignedCounselorId ?? '');
     setFormNextFollowUpAt(toLocalDateTimeInput(inq.nextFollowUpAt));
     setFormOutcome(inq.outcome ?? '');
+    setFormDemoScheduled(Boolean(inq.demoScheduled));
+    setFormDemoScheduledDate(toDateInput(inq.demoScheduledDate));
     setFormNotes(inq.notes ?? '');
     setFormOpen(true);
   };
@@ -363,23 +430,48 @@ export function CrmInquiriesPage({
 
   const handleSaveInquiry = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedAltPhone = formAlternatePhone.trim();
+    if (
+      trimmedAltPhone &&
+      !/^(?:\+?91[\s-]?)?\d{5}[\s-]?\d{5}$/.test(trimmedAltPhone)
+    ) {
+      pushToast({
+        variant: 'error',
+        title: 'Invalid Alternate / Parent Phone',
+        description: 'Please enter a valid 10-digit mobile number.',
+      });
+      return;
+    }
+
     setSubmitting(true);
     try {
       const followUpIso = formNextFollowUpAt
         ? new Date(formNextFollowUpAt).toISOString()
         : undefined;
+      const demoDateValue =
+        formDemoScheduled && formDemoScheduledDate
+          ? formDemoScheduledDate
+          : null;
 
       if (editingInquiry) {
         await apiFetch(`/crm/inquiries/${editingInquiry.id}`, {
           method: 'PATCH',
           body: JSON.stringify({
             studentName: formStudentName.trim(),
-            email: formEmail.trim() || undefined,
+            alternatePhone: trimmedAltPhone || null,
+            email: formEmail.trim() || null,
+            areaLocality: formAreaLocality.trim() || null,
+            educationStatus: formEducationStatus || null,
             interestedCourseId: formCourseId || null,
+            preferredBatchTiming: formBatchTiming || null,
             source: formSource,
-            assignedCounselorId: formCounselorId || null,
+            ...(isSuperAdmin
+              ? { assignedCounselorId: formCounselorId || null }
+              : {}),
             nextFollowUpAt: followUpIso ?? null,
             outcome: formOutcome.trim() || undefined,
+            demoScheduled: formDemoScheduled,
+            demoScheduledDate: demoDateValue,
             notes: formNotes.trim() || undefined,
           }),
         });
@@ -395,12 +487,25 @@ export function CrmInquiriesPage({
             ...(isSuperAdmin && formBranchId ? { branchId: formBranchId } : {}),
             studentName: formStudentName.trim(),
             phone: formPhone.trim(),
+            ...(trimmedAltPhone ? { alternatePhone: trimmedAltPhone } : {}),
             email: formEmail.trim() || undefined,
+            ...(formAreaLocality.trim()
+              ? { areaLocality: formAreaLocality.trim() }
+              : {}),
+            ...(formEducationStatus
+              ? { educationStatus: formEducationStatus }
+              : {}),
             interestedCourseId: formCourseId || undefined,
+            ...(formBatchTiming
+              ? { preferredBatchTiming: formBatchTiming }
+              : {}),
             source: formSource,
-            assignedCounselorId: formCounselorId || undefined,
+            assignedCounselorId:
+              (isSuperAdmin ? formCounselorId : session?.user.id) || undefined,
             nextFollowUpAt: followUpIso,
             outcome: formOutcome.trim() || undefined,
+            demoScheduled: formDemoScheduled,
+            ...(demoDateValue ? { demoScheduledDate: demoDateValue } : {}),
             notes: formNotes.trim() || undefined,
           }),
         });
@@ -955,9 +1060,9 @@ export function CrmInquiriesPage({
             columns={columns}
             loading={loading}
             pageSize={8}
-            searchPlaceholder="Search lead name, phone, inquiry # or notes..."
+            searchPlaceholder="Search lead name, phone, area, inquiry # or notes..."
             searchPredicate={(row, q) =>
-              `${row.studentName} ${row.phone} ${row.inquiryNumber} ${row.interestedCourse?.name ?? ''} ${row.notes ?? ''}`
+              `${row.studentName} ${row.phone} ${row.alternatePhone ?? ''} ${row.areaLocality ?? ''} ${row.inquiryNumber} ${row.interestedCourse?.name ?? ''} ${row.notes ?? ''}`
                 .toLowerCase()
                 .includes(q.toLowerCase())
             }
@@ -1114,7 +1219,7 @@ export function CrmInquiriesPage({
                     id="inq-name"
                     value={formStudentName}
                     onChange={(e) => setFormStudentName(e.target.value)}
-                    placeholder="e.g. Rutuja Patil"
+                    placeholder="Enter full name"
                     required
                   />
                 </FormField>
@@ -1124,9 +1229,22 @@ export function CrmInquiriesPage({
                     id="inq-phone"
                     value={formPhone}
                     onChange={(e) => setFormPhone(e.target.value)}
-                    placeholder="e.g. +91-9876543210"
+                    placeholder="+91 XXXXXXXXXX"
                     disabled={Boolean(editingInquiry)}
                     required
+                  />
+                </FormField>
+
+                <FormField
+                  label="Alternate / Parent Phone (Optional)"
+                  id="inq-alt-phone"
+                >
+                  <TextInput
+                    id="inq-alt-phone"
+                    type="tel"
+                    value={formAlternatePhone}
+                    onChange={(e) => setFormAlternatePhone(e.target.value)}
+                    placeholder="+91 XXXXXXXXXX (Backup)"
                   />
                 </FormField>
 
@@ -1140,6 +1258,40 @@ export function CrmInquiriesPage({
                   />
                 </FormField>
 
+                <FormField
+                  label="Area / Locality (Optional)"
+                  id="inq-area"
+                >
+                  <TextInput
+                    id="inq-area"
+                    value={formAreaLocality}
+                    onChange={(e) => setFormAreaLocality(e.target.value)}
+                    placeholder="e.g. Umbergaon, Station Road"
+                  />
+                </FormField>
+
+                <FormField
+                  label="Education / Current Status"
+                  id="inq-education"
+                >
+                  <SelectInput
+                    id="inq-education"
+                    value={formEducationStatus}
+                    onChange={(e) =>
+                      setFormEducationStatus(
+                        e.target.value as InquiryEducationStatus | '',
+                      )
+                    }
+                  >
+                    <option value="">Select profile</option>
+                    {EDUCATION_STATUS_OPTIONS.map((edu) => (
+                      <option key={edu} value={edu}>
+                        {edu}
+                      </option>
+                    ))}
+                  </SelectInput>
+                </FormField>
+
                 <FormField label="Interested Course" id="inq-course">
                   <SelectInput
                     id="inq-course"
@@ -1151,6 +1303,28 @@ export function CrmInquiriesPage({
                       <option key={c.id} value={c.id}>
                         {c.code} — {c.name} (₹
                         {c.defaultFee.toLocaleString('en-IN')})
+                      </option>
+                    ))}
+                  </SelectInput>
+                </FormField>
+
+                <FormField
+                  label="Preferred Batch Timing"
+                  id="inq-batch-timing"
+                >
+                  <SelectInput
+                    id="inq-batch-timing"
+                    value={formBatchTiming}
+                    onChange={(e) =>
+                      setFormBatchTiming(
+                        e.target.value as InquiryBatchTiming | '',
+                      )
+                    }
+                  >
+                    <option value="">Select batch timing</option>
+                    {BATCH_TIMING_OPTIONS.map((timing) => (
+                      <option key={timing} value={timing}>
+                        {timing}
                       </option>
                     ))}
                   </SelectInput>
@@ -1172,13 +1346,31 @@ export function CrmInquiriesPage({
                   </SelectInput>
                 </FormField>
 
-                <FormField label="Assigned Counselor" id="inq-counselor">
+                <FormField
+                  label="Assigned Counselor"
+                  id="inq-counselor"
+                  hint={
+                    isSuperAdmin
+                      ? 'Auto-selected by default. You can reassign to another counselor.'
+                      : 'Auto-selected. Only SUPER_ADMIN can reassign this field.'
+                  }
+                >
                   <SelectInput
                     id="inq-counselor"
                     value={formCounselorId}
                     onChange={(e) => setFormCounselorId(e.target.value)}
+                    disabled={!isSuperAdmin}
                   >
-                    <option value="">Unassigned</option>
+                    {isSuperAdmin ? (
+                      <option value="">Unassigned</option>
+                    ) : null}
+                    {session?.user &&
+                    formCounselorId === session.user.id &&
+                    !counselors.some((c) => c.id === session.user.id) ? (
+                      <option value={session.user.id}>
+                        {session.user.fullName} ({session.user.roleCode})
+                      </option>
+                    ) : null}
                     {counselors.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.fullName} ({c.role.code})
@@ -1199,13 +1391,76 @@ export function CrmInquiriesPage({
                   />
                 </FormField>
 
-                <FormField label="Initial Outcome" id="inq-outcome">
-                  <TextInput
+                <FormField
+                  label="Initial Outcome (Lead Status)"
+                  id="inq-outcome"
+                >
+                  <SelectInput
                     id="inq-outcome"
                     value={formOutcome}
                     onChange={(e) => setFormOutcome(e.target.value)}
-                    placeholder="e.g. Requested morning batch syllabus"
-                  />
+                  >
+                    <option value="">Select lead status</option>
+                    {LEAD_STATUS_OPTIONS.map((statusOption) => (
+                      <option key={statusOption} value={statusOption}>
+                        {statusOption}
+                      </option>
+                    ))}
+                    {formOutcome &&
+                    !LEAD_STATUS_OPTIONS.includes(
+                      formOutcome as InquiryLeadStatus,
+                    ) ? (
+                      <option value={formOutcome}>{formOutcome}</option>
+                    ) : null}
+                  </SelectInput>
+                </FormField>
+
+                <FormField
+                  label="Demo Class Scheduled (Optional)"
+                  id="inq-demo-scheduled"
+                >
+                  <div className="flex min-h-[42px] flex-wrap items-center gap-3 rounded-xl border border-[var(--erp-border-subtle)] bg-white px-3 py-1.5 dark:bg-[#14261f]">
+                    <label
+                      htmlFor="inq-demo-scheduled"
+                      className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-[var(--erp-ink)]"
+                    >
+                      <input
+                        id="inq-demo-scheduled"
+                        type="checkbox"
+                        checked={formDemoScheduled}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setFormDemoScheduled(checked);
+                          if (!checked) {
+                            setFormDemoScheduledDate('');
+                          }
+                        }}
+                        className="h-4 w-4 rounded border-[var(--erp-border-subtle)] accent-[var(--g800)]"
+                      />
+                      Yes
+                    </label>
+                    {formDemoScheduled ? (
+                      <div className="flex flex-1 items-center gap-2 border-l border-[var(--erp-border-subtle)] pl-3">
+                        <span className="text-xs font-semibold text-[var(--erp-ink-muted)]">
+                          Date:
+                        </span>
+                        <input
+                          id="inq-demo-date"
+                          aria-label="Demo class date"
+                          type="date"
+                          value={formDemoScheduledDate}
+                          onChange={(e) =>
+                            setFormDemoScheduledDate(e.target.value)
+                          }
+                          className="w-full bg-transparent text-sm text-[var(--erp-ink)] focus:outline-none"
+                        />
+                      </div>
+                    ) : (
+                      <span className="text-xs text-[var(--erp-ink-muted)]">
+                        Check Yes to pick a demo date
+                      </span>
+                    )}
+                  </div>
                 </FormField>
               </div>
 
@@ -1215,7 +1470,7 @@ export function CrmInquiriesPage({
                   rows={3}
                   value={formNotes}
                   onChange={(e) => setFormNotes(e.target.value)}
-                  placeholder="Background, preferred batch timing, scholarship/fee questions..."
+                  placeholder="Background, scholarship/fee questions, specific requirements..."
                 />
               </FormField>
 
@@ -1335,6 +1590,39 @@ export function CrmInquiriesPage({
                     </p>
                     <p className="mt-0.5 text-sm font-semibold text-[var(--erp-ink)]">
                       {formatDateTime(selectedInquiry.nextFollowUpAt)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-bold text-[var(--erp-ink-muted)] uppercase">
+                      Alternate Phone & Area
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-[var(--erp-ink)]">
+                      {selectedInquiry.alternatePhone || '—'}
+                      {selectedInquiry.areaLocality
+                        ? ` • ${selectedInquiry.areaLocality}`
+                        : ''}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-bold text-[var(--erp-ink-muted)] uppercase">
+                      Profile & Batch Timing
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-[var(--erp-ink)]">
+                      {selectedInquiry.educationStatus || '—'}
+                      {selectedInquiry.preferredBatchTiming
+                        ? ` • ${selectedInquiry.preferredBatchTiming}`
+                        : ''}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-bold text-[var(--erp-ink-muted)] uppercase">
+                      Lead Status & Demo Class
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-[var(--erp-ink)]">
+                      {selectedInquiry.outcome || '—'} •{' '}
+                      {selectedInquiry.demoScheduled
+                        ? `Demo: ${selectedInquiry.demoScheduledDate ? formatDateOnly(selectedInquiry.demoScheduledDate) : 'Yes'}`
+                        : 'No demo'}
                     </p>
                   </div>
                 </div>

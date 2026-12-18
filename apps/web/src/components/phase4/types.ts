@@ -14,6 +14,24 @@ export type InquirySource =
   | 'SOCIAL_MEDIA'
   | 'OTHER';
 
+export type InquiryEducationStatus =
+  | '10th/12th'
+  | 'College Student'
+  | 'Graduate / Job Seeker'
+  | 'Working';
+
+export type InquiryBatchTiming =
+  | 'Morning'
+  | 'Afternoon'
+  | 'Evening'
+  | 'Weekend';
+
+export type InquiryLeadStatus =
+  | 'Hot - Ready to Join'
+  | 'Warm - Demo Requested'
+  | 'Cold - Fee/Time Issue'
+  | 'Just Enquiring';
+
 export type AdmissionStatus = 'PENDING_DOCUMENTS' | 'CONFIRMED' | 'CANCELLED';
 export type InstallmentStatus = 'PENDING' | 'PARTIAL' | 'PAID' | 'WAIVED';
 export type AdmissionDocumentType =
@@ -43,7 +61,13 @@ export interface InquiryItem {
   studentName: string;
   phone: string;
   normalizedPhone: string;
+  alternatePhone: string | null;
   email: string | null;
+  areaLocality: string | null;
+  educationStatus: InquiryEducationStatus | null;
+  preferredBatchTiming: InquiryBatchTiming | null;
+  demoScheduled: boolean;
+  demoScheduledDate: string | null;
   source: InquirySource;
   status: InquiryStatus;
   inquiryDate: string;

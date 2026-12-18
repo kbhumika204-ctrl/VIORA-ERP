@@ -212,6 +212,7 @@ model Tenant {
   assignmentSubmissions    AssignmentSubmission[]
   certificates               Certificate[]
   certificateTemplates       CertificateTemplateConfig[]
+  feeReceiptTemplates        FeeReceiptTemplateConfig[]
   notifications              Notification[]
   notificationDeliveries     NotificationDeliveryLog[]
   notificationPreferences    NotificationPreference[]
@@ -263,6 +264,7 @@ model Branch {
   assignmentSubmissions    AssignmentSubmission[]
   certificates             Certificate[]
   certificateTemplates     CertificateTemplateConfig[]
+  feeReceiptTemplates      FeeReceiptTemplateConfig[]
   notifications            Notification[]
   notificationDeliveries   NotificationDeliveryLog[]
 
@@ -353,6 +355,7 @@ model User {
   approvedCertificates       Certificate[]             @relation("ApprovedCertificates")
   revokedCertificates        Certificate[]             @relation("RevokedCertificates")
   uploadedCertTemplates      CertificateTemplateConfig[] @relation("UploadedCertificateTemplates")
+  uploadedFeeReceiptTemplates FeeReceiptTemplateConfig[] @relation("UploadedFeeReceiptTemplates")
   notifications              Notification[]            @relation("UserNotifications")
   notificationDeliveries     NotificationDeliveryLog[] @relation("UserNotificationDeliveries")
   notificationPreference     NotificationPreference?
@@ -568,11 +571,17 @@ model Inquiry {
   assignedCounselorId String?       @map("assigned_counselor_id") @db.Uuid
   createdByUserId     String?       @map("created_by_user_id") @db.Uuid
   inquiryNumber       String        @map("inquiry_number") @db.VarChar(48)
-  studentName         String        @map("student_name") @db.VarChar(160)
-  phone               String        @db.VarChar(32)
-  normalizedPhone     String        @map("normalized_phone") @db.VarChar(20)
-  email               String?       @db.VarChar(255)
-  source              InquirySource @default(WALK_IN)
+  studentName          String        @map("student_name") @db.VarChar(160)
+  phone                String        @db.VarChar(32)
+  normalizedPhone      String        @map("normalized_phone") @db.VarChar(20)
+  alternatePhone       String?       @map("alternate_phone") @db.VarChar(32)
+  email                String?       @db.VarChar(255)
+  areaLocality         String?       @map("area_locality") @db.VarChar(160)
+  educationStatus      String?       @map("education_status") @db.VarChar(64)
+  preferredBatchTiming String?       @map("preferred_batch_timing") @db.VarChar(32)
+  demoScheduled        Boolean       @default(false) @map("demo_scheduled")
+  demoScheduledDate    DateTime?     @map("demo_scheduled_date") @db.Date
+  source               InquirySource @default(WALK_IN)
   status              InquiryStatus @default(NEW)
   inquiryDate         DateTime      @default(now()) @map("inquiry_date") @db.Timestamptz(3)
   nextFollowUpAt      DateTime?     @map("next_follow_up_at") @db.Timestamptz(3)
@@ -1294,6 +1303,35 @@ model CertificateTemplateConfig {
   @@index([branchId])
   @@index([courseId])
   @@map("certificate_template_configs")
+}
+
+model FeeReceiptTemplateConfig {
+  id                 String   @id @default(uuid(7)) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  branchId           String   @map("branch_id") @db.Uuid
+  name               String   @db.VarChar(120)
+  templateObjectKey  String?  @map("template_object_key") @db.VarChar(500)
+  templateMimeType   String?  @map("template_mime_type") @db.VarChar(80)
+  templateFileName   String?  @map("template_file_name") @db.VarChar(180)
+  signatureObjectKey String?  @map("signature_object_key") @db.VarChar(500)
+  signatureMimeType  String?  @map("signature_mime_type") @db.VarChar(80)
+  signatureFileName  String?  @map("signature_file_name") @db.VarChar(180)
+  signatoryName      String?  @map("signatory_name") @db.VarChar(120)
+  signatoryTitle     String?  @map("signatory_title") @db.VarChar(120)
+  termsAndConditions String?  @map("terms_and_conditions") @db.Text
+  isActive           Boolean  @default(true) @map("is_active")
+  uploadedByUserId   String   @map("uploaded_by_user_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch     Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  uploadedBy User   @relation("UploadedFeeReceiptTemplates", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([branchId])
+  @@index([tenantId])
+  @@index([branchId])
+  @@map("fee_receipt_template_configs")
 }
 
 model Notification {

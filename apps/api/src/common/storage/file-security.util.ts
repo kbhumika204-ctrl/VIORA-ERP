@@ -2,6 +2,67 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 
 export const MAX_ASSIGNMENT_SUBMISSION_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_TEMPLATE_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+const TEMPLATE_IMAGE_MIMES: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+};
+
+function matchesPngOrJpegMagicBytes(buf: Buffer, mimeType: string): boolean {
+  if (mimeType === 'image/png') {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47
+    );
+  }
+  if (mimeType === 'image/jpeg') {
+    return (
+      buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff
+    );
+  }
+  return false;
+}
+
+/**
+ * Validates an uploaded PNG or JPEG template/signature image for size,
+ * magic-byte signature, and malware signatures.
+ */
+export function validateTemplateImageUpload(
+  file: {
+    buffer: Buffer;
+    mimetype: string;
+    originalname: string;
+    size: number;
+  },
+  label: string,
+): { ext: string; sanitizedName: string } {
+  if (!file.buffer || file.size <= 0) {
+    throw new BadRequestException(`${label} file is empty`);
+  }
+  if (file.size > MAX_TEMPLATE_IMAGE_BYTES) {
+    throw new BadRequestException(`${label} exceeds maximum size of 5 MB`);
+  }
+  const ext = TEMPLATE_IMAGE_MIMES[file.mimetype];
+  if (!ext) {
+    throw new BadRequestException(`${label} must be a PNG or JPG image`);
+  }
+  if (!matchesPngOrJpegMagicBytes(file.buffer, file.mimetype)) {
+    throw new BadRequestException(
+      `${label} file signature does not match ${file.mimetype}`,
+    );
+  }
+  scanBufferForMalware(file.buffer);
+  const sanitizedName =
+    file.originalname
+      .replace(/[/\\]/g, '_')
+      .replace(/[^a-zA-Z0-9._ -]/g, '_')
+      .slice(0, 160) || `${label.toLowerCase()}.${ext}`;
+  return { ext, sanitizedName };
+}
 
 const EICAR_SIGNATURE =
   'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';

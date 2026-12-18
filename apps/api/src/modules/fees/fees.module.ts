@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { LocalPrivateStorageAdapter } from '../../common/storage/local-private-storage.adapter';
 import { AuditModule } from '../audit/audit.module';
 import { FeesController } from './fees.controller';
 import { FeesService } from './fees.service';
@@ -6,7 +7,7 @@ import { FeesService } from './fees.service';
 @Module({
   imports: [AuditModule],
   controllers: [FeesController],
-  providers: [FeesService],
+  providers: [FeesService, LocalPrivateStorageAdapter],
   exports: [FeesService],
 })
 export class FeesModule {}

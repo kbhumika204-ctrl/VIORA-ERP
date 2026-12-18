@@ -136,6 +136,70 @@ export interface FeeReceiptRow {
   };
 }
 
+export interface FeeReceiptTemplateConfigRecord {
+  id: string;
+  branchId: string;
+  name: string;
+  templateFileName: string | null;
+  templateMimeType: string | null;
+  signatureFileName: string | null;
+  signatureMimeType: string | null;
+  signatoryName: string | null;
+  signatoryTitle: string | null;
+  termsAndConditions: string | null;
+  isActive: boolean;
+  updatedAt: string;
+  branch: { id: string; code: string; name: string };
+  uploadedBy: { id: string; fullName: string };
+}
+
+export interface FeeReceiptPreviewData {
+  id: string;
+  receiptNumber: string;
+  financialYear: string;
+  issuedAt: string;
+  isReversed: boolean;
+  tenantName: string;
+  branch: { code: string; name: string; address: string | null };
+  issuedByName: string;
+  studentName: string;
+  studentPhone: string;
+  admissionNumber: string;
+  courseName: string;
+  courseCode: string;
+  batchName: string;
+  batchCode: string;
+  installmentTitle: string;
+  paymentMethod: PaymentMethod;
+  transactionReference: string | null;
+  amountRupees: number;
+  netFeeRupees: number;
+  totalPaidRupees: number;
+  balanceDueRupees: number;
+  paymentHistory: Array<{
+    id: string;
+    receiptNumber: string;
+    issuedAt: string;
+    paymentMethod: PaymentMethod;
+    amountRupees: number;
+    isReversed: boolean;
+    isCurrent: boolean;
+  }>;
+  pendingInstallments: Array<{
+    id: string;
+    installmentNumber: number;
+    title: string;
+    dueDate: string;
+    remainingRupees: number;
+  }>;
+  termsAndConditions: string;
+  signatoryName: string;
+  signatoryTitle: string;
+  templateConfigId: string | null;
+  hasTemplateImage: boolean;
+  hasSignatureImage: boolean;
+}
+
 export interface FeeLedgerRow {
   id: string;
   admissionId: string;

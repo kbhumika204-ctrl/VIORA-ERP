@@ -17,7 +17,9 @@ import {
   Printer,
   RotateCcw,
   ShieldAlert,
+  Trash2,
   TrendingUp,
+  Upload,
   X,
   XCircle,
 } from 'lucide-react';
@@ -29,6 +31,7 @@ import type { CourseItem } from '@/components/phase3/CoursesManagementPage';
 import { SummaryStatGrid } from '@/components/phase3/SummaryStatGrid';
 import type { AdmissionItem } from '@/components/phase4/types';
 import {
+  AuthAssetImage,
   Badge,
   DataTable,
   DataTableColumn,
@@ -46,7 +49,9 @@ import type {
   DiscountRequestRow,
   FeeLedgerRow,
   FeePaymentRow,
+  FeeReceiptPreviewData,
   FeeReceiptRow,
+  FeeReceiptTemplateConfigRecord,
   FinanceDashboardData,
   PaymentMethod,
   PaymentReversalRow,
@@ -151,6 +156,9 @@ export function FeesManagementPage() {
   >([]);
   const [payments, setPayments] = React.useState<FeePaymentRow[]>([]);
   const [receipts, setReceipts] = React.useState<FeeReceiptRow[]>([]);
+  const [receiptTemplates, setReceiptTemplates] = React.useState<
+    FeeReceiptTemplateConfigRecord[]
+  >([]);
   const [ledger, setLedger] = React.useState<FeeLedgerRow[]>([]);
   const [reversals, setReversals] = React.useState<PaymentReversalRow[]>([]);
   const [discounts, setDiscounts] = React.useState<DiscountRequestRow[]>([]);
@@ -177,9 +185,27 @@ export function FeesManagementPage() {
   // Receipt Preview Modal state
   const [previewReceipt, setPreviewReceipt] =
     React.useState<FeeReceiptRow | null>(null);
+  const [previewDetail, setPreviewDetail] =
+    React.useState<FeeReceiptPreviewData | null>(null);
+  const [previewLoading, setPreviewLoading] = React.useState(false);
   const [downloadingPdfId, setDownloadingPdfId] = React.useState<string | null>(
     null,
   );
+
+  // Upload Receipt Format & Signature Modal state
+  const [tplOpen, setTplOpen] = React.useState(false);
+  const [tplBranchId, setTplBranchId] = React.useState('');
+  const [tplName, setTplName] = React.useState('Official Fee Receipt Format');
+  const [tplSignatoryName, setTplSignatoryName] = React.useState('');
+  const [tplSignatoryTitle, setTplSignatoryTitle] = React.useState(
+    'Authorized Signatory',
+  );
+  const [tplTerms, setTplTerms] = React.useState(
+    '1. Fees once paid are non-refundable and non-transferable under any circumstances.\n2. Retain this official receipt for future installment verification and exam clearance.\n3. Cheques/UPI transfers are valid subject to bank realization and institute reconciliation.',
+  );
+  const [tplFile, setTplFile] = React.useState<File | null>(null);
+  const [sigFile, setSigFile] = React.useState<File | null>(null);
+  const [tplSaving, setTplSaving] = React.useState(false);
 
   // Reversal Request Modal state
   const [reversalTargetPayment, setReversalTargetPayment] =
@@ -235,6 +261,7 @@ export function FeesManagementPage() {
         pendingRows,
         paymentRows,
         receiptRows,
+        receiptTemplateRows,
         ledgerRows,
         reversalRows,
         discountRows,
@@ -260,6 +287,9 @@ export function FeesManagementPage() {
         apiFetch<FeeReceiptRow[]>(
           `/fees/receipts${bQuery ? `?${bQuery}` : ''}`,
         ),
+        apiFetch<FeeReceiptTemplateConfigRecord[]>(
+          `/fees/receipt-templates${bQuery ? `?${bQuery}` : ''}`,
+        ),
         apiFetch<FeeLedgerRow[]>(
           `/fees/ledger${bQuery ? `?${bQuery}` : ''}`,
         ),
@@ -278,6 +308,7 @@ export function FeesManagementPage() {
       setPendingInstallments(pendingRows);
       setPayments(paymentRows);
       setReceipts(receiptRows);
+      setReceiptTemplates(receiptTemplateRows);
       setLedger(ledgerRows);
       setReversals(reversalRows);
       setDiscounts(discountRows);
@@ -559,6 +590,105 @@ export function FeesManagementPage() {
       });
     } finally {
       setSubmittingCustomInst(false);
+    }
+  };
+
+  const openReceiptPreview = async (row: FeeReceiptRow) => {
+    setPreviewReceipt(row);
+    setPreviewDetail(null);
+    setPreviewLoading(true);
+    try {
+      const endpoint = isStudent
+        ? `/fees/my-receipts/${row.id}/preview`
+        : `/fees/receipts/${row.id}/preview`;
+      const detail = await apiFetch<FeeReceiptPreviewData>(endpoint);
+      setPreviewDetail(detail);
+    } catch {
+      setPreviewDetail(null);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const openReceiptTemplateModal = () => {
+    const existing =
+      receiptTemplates.find(
+        (t) =>
+          branchFilter === 'ALL' || !isSuperAdmin || t.branchId === branchFilter,
+      ) ?? receiptTemplates[0];
+    setTplBranchId(
+      existing?.branchId ??
+        session?.branch?.id ??
+        (branchFilter !== 'ALL' ? branchFilter : branches[0]?.id ?? ''),
+    );
+    setTplName(existing?.name ?? 'Official Fee Receipt Format');
+    setTplSignatoryName(existing?.signatoryName ?? session?.user.fullName ?? '');
+    setTplSignatoryTitle(existing?.signatoryTitle ?? 'Authorized Signatory');
+    if (existing?.termsAndConditions) {
+      setTplTerms(existing.termsAndConditions);
+    }
+    setTplFile(null);
+    setSigFile(null);
+    setTplOpen(true);
+  };
+
+  const handleUploadReceiptTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTplSaving(true);
+    try {
+      const form = new FormData();
+      if (tplBranchId) form.append('branchId', tplBranchId);
+      if (tplName.trim()) form.append('name', tplName.trim());
+      if (tplSignatoryName.trim()) {
+        form.append('signatoryName', tplSignatoryName.trim());
+      }
+      if (tplSignatoryTitle.trim()) {
+        form.append('signatoryTitle', tplSignatoryTitle.trim());
+      }
+      form.append('termsAndConditions', tplTerms.trim());
+      if (tplFile) form.append('templateFile', tplFile);
+      if (sigFile) form.append('signatureFile', sigFile);
+
+      await apiFetch<FeeReceiptTemplateConfigRecord>('/fees/receipt-templates', {
+        method: 'POST',
+        body: form,
+      });
+      pushToast({
+        variant: 'success',
+        title: 'Receipt Format & Signature Saved',
+        description:
+          'Uploaded receipt format, digital signature, and terms will appear on A4 Student + Centre Copy PDFs.',
+      });
+      setTplOpen(false);
+      setTplFile(null);
+      setSigFile(null);
+      await loadFinanceData();
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Upload failed',
+        description: err instanceof Error ? err.message : 'Unable to save receipt format.',
+      });
+    } finally {
+      setTplSaving(false);
+    }
+  };
+
+  const handleDeleteReceiptTemplate = async (id: string) => {
+    try {
+      await apiFetch(`/fees/receipt-templates/${id}`, { method: 'DELETE' });
+      pushToast({
+        variant: 'success',
+        title: 'Receipt format removed',
+        description: 'Receipts will use the built-in Student + Centre Copy layout.',
+      });
+      await loadFinanceData();
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Could not delete format',
+        description: err instanceof Error ? err.message : 'Request failed.',
+      });
     }
   };
 
@@ -877,7 +1007,7 @@ export function FeesManagementPage() {
           <DimensionalButton
             variant="cream"
             size="sm"
-            onClick={() => setPreviewReceipt(r)}
+            onClick={() => void openReceiptPreview(r)}
           >
             <Eye className="h-3.5 w-3.5" />
             Preview
@@ -1358,6 +1488,101 @@ export function FeesManagementPage() {
         </SurfaceCard>
       ) : activeTab === 'receipts' ? (
         <div className="space-y-6">
+          <SurfaceCard elevation="pop" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-[var(--erp-ink)]">
+                  Center Fee Receipt Format, Digital Signature & Terms
+                </h3>
+                <p className="text-xs text-[var(--erp-ink-muted)]">
+                  Upload a custom receipt format image (PNG/JPG), authorized digital signature, and Terms & Conditions for single-A4 Student Copy + Centre Copy PDFs.
+                </p>
+              </div>
+              {isApprover && canWriteFees ? (
+                <DimensionalButton
+                  variant="purple"
+                  size="sm"
+                  onClick={openReceiptTemplateModal}
+                >
+                  <Upload className="h-4 w-4" />
+                  Upload Format & Signature
+                </DimensionalButton>
+              ) : null}
+            </div>
+
+            {receiptTemplates.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[var(--erp-border-subtle)] bg-[var(--erp-cream-surface)]/40 px-4 py-3 text-xs text-[var(--erp-ink-muted)]">
+                Using built-in dual-copy A4 receipt format (Student Copy + Centre Copy, payment history, pending installment schedule, default terms, and system digital verification). Click <strong>Upload Format & Signature</strong> to customize.
+              </div>
+            ) : (
+              <div className="grid gap-3 md:grid-cols-2">
+                {receiptTemplates.map((tpl) => (
+                  <div
+                    key={tpl.id}
+                    className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--erp-border-subtle)] bg-[var(--erp-cream-surface)]/50 p-3.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-[var(--erp-ink)]">
+                          {tpl.name}
+                        </p>
+                        <p className="text-[11px] text-[var(--erp-ink-muted)]">
+                          {tpl.branch.code} — {tpl.branch.name} • Signatory:{' '}
+                          {tpl.signatoryName || 'Issuer'} (
+                          {tpl.signatoryTitle || 'Authorized Signatory'})
+                        </p>
+                      </div>
+                      {isApprover && canWriteFees ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteReceiptTemplate(tpl.id)}
+                          className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
+                          title="Delete receipt format"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      ) : null}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-lg border border-[var(--erp-border-subtle)] bg-white p-2 text-center">
+                        <p className="mb-1 text-[10px] font-bold text-[var(--erp-ink-muted)] uppercase">
+                          Format Background
+                        </p>
+                        {tpl.templateFileName ? (
+                          <AuthAssetImage
+                            path={`/fees/receipt-templates/${tpl.id}/asset/template`}
+                            alt={tpl.name}
+                            className="mx-auto h-14 w-full rounded object-cover"
+                          />
+                        ) : (
+                          <p className="py-3 text-[10px] text-[var(--erp-ink-muted)]">
+                            Built-in A4 layout
+                          </p>
+                        )}
+                      </div>
+                      <div className="rounded-lg border border-[var(--erp-border-subtle)] bg-white p-2 text-center">
+                        <p className="mb-1 text-[10px] font-bold text-[var(--erp-ink-muted)] uppercase">
+                          Digital Signature
+                        </p>
+                        {tpl.signatureFileName ? (
+                          <AuthAssetImage
+                            path={`/fees/receipt-templates/${tpl.id}/asset/signature`}
+                            alt="Digital Signature"
+                            className="mx-auto h-14 w-full object-contain"
+                          />
+                        ) : (
+                          <p className="py-3 text-[10px] text-[var(--erp-ink-muted)]">
+                            System verified stamp
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </SurfaceCard>
+
           <SurfaceCard elevation="pop" className="space-y-4">
             <h3 className="text-sm font-extrabold text-[var(--erp-ink)]">
               Branch & Financial-Year Receipts
@@ -1990,19 +2215,162 @@ export function FeesManagementPage() {
         </div>
       ) : null}
 
-      {/* Printable Receipt Preview Modal */}
+      {/* Upload Receipt Format & Digital Signature Modal */}
+      {tplOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <SurfaceCard
+            elevation="pop"
+            className="max-h-[92vh] w-full max-w-xl overflow-y-auto"
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-[var(--erp-border-subtle)] pb-3">
+              <div>
+                <h3 className="text-lg font-extrabold text-[var(--erp-ink)]">
+                  Upload Fee Receipt Format & Signature
+                </h3>
+                <p className="text-xs text-[var(--erp-ink-muted)]">
+                  Customize center letterhead/format, digital signature, and Terms & Conditions embedded in every A4 dual-copy PDF receipt.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTplOpen(false)}
+                className="rounded-xl p-1.5 text-[var(--erp-ink-muted)] hover:bg-[var(--erp-cream-surface)]"
+                aria-label="Close upload receipt format modal"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUploadReceiptTemplate} className="space-y-4">
+              {isSuperAdmin ? (
+                <FormField label="Branch" id="rcpt-tpl-branch" required>
+                  <SelectInput
+                    id="rcpt-tpl-branch"
+                    value={tplBranchId}
+                    onChange={(e) => setTplBranchId(e.target.value)}
+                    required
+                  >
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.code} — {b.name}
+                      </option>
+                    ))}
+                  </SelectInput>
+                </FormField>
+              ) : null}
+
+              <FormField label="Format Name" id="rcpt-tpl-name" required>
+                <TextInput
+                  id="rcpt-tpl-name"
+                  value={tplName}
+                  onChange={(e) => setTplName(e.target.value)}
+                  placeholder="e.g. ICCA Official A4 Dual-Copy Format"
+                  required
+                />
+              </FormField>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <FormField label="Signatory Name" id="rcpt-tpl-sig-name">
+                  <TextInput
+                    id="rcpt-tpl-sig-name"
+                    value={tplSignatoryName}
+                    onChange={(e) => setTplSignatoryName(e.target.value)}
+                    placeholder="e.g. Center Director"
+                  />
+                </FormField>
+                <FormField label="Signatory Title" id="rcpt-tpl-sig-title">
+                  <TextInput
+                    id="rcpt-tpl-sig-title"
+                    value={tplSignatoryTitle}
+                    onChange={(e) => setTplSignatoryTitle(e.target.value)}
+                    placeholder="Authorized Signatory"
+                  />
+                </FormField>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <FormField
+                  label="Receipt Format Image (PNG/JPG)"
+                  id="rcpt-tpl-bg-file"
+                  hint="Optional custom letterhead or frame (max 5 MB)"
+                >
+                  <input
+                    id="rcpt-tpl-bg-file"
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    onChange={(e) => setTplFile(e.target.files?.[0] ?? null)}
+                    className="w-full rounded-xl border border-[var(--erp-border-subtle)] bg-white p-2 text-xs text-[var(--erp-ink)]"
+                  />
+                </FormField>
+                <FormField
+                  label="Digital Signature Image (PNG/JPG)"
+                  id="rcpt-tpl-sig-file"
+                  hint="Transparent PNG recommended (max 5 MB)"
+                >
+                  <input
+                    id="rcpt-tpl-sig-file"
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    onChange={(e) => setSigFile(e.target.files?.[0] ?? null)}
+                    className="w-full rounded-xl border border-[var(--erp-border-subtle)] bg-white p-2 text-xs text-[var(--erp-ink)]"
+                  />
+                </FormField>
+              </div>
+
+              <FormField
+                label="Terms & Conditions"
+                id="rcpt-tpl-terms"
+                hint="Printed at the bottom of both Student Copy and Centre Copy"
+              >
+                <TextareaInput
+                  id="rcpt-tpl-terms"
+                  rows={4}
+                  value={tplTerms}
+                  onChange={(e) => setTplTerms(e.target.value)}
+                />
+              </FormField>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <DimensionalButton
+                  type="button"
+                  variant="cream"
+                  onClick={() => setTplOpen(false)}
+                >
+                  Cancel
+                </DimensionalButton>
+                <DimensionalButton
+                  type="submit"
+                  variant="purple"
+                  loading={tplSaving}
+                >
+                  Save Receipt Format
+                </DimensionalButton>
+              </div>
+            </form>
+          </SurfaceCard>
+        </div>
+      ) : null}
+
+      {/* Printable Receipt Preview Modal (Dual-Copy Single A4: Student Copy + Centre Copy) */}
       {previewReceipt ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
         >
-          <SurfaceCard elevation="pop" className="w-full max-w-xl">
+          <SurfaceCard
+            elevation="pop"
+            className="max-h-[94vh] w-full max-w-3xl overflow-y-auto"
+          >
             <div className="space-y-4">
               <div className="flex items-center justify-between border-b border-[var(--erp-border-subtle)] pb-3">
                 <div>
                   <p className="text-xs font-bold text-[var(--g700)] uppercase">
-                    Official Fee Receipt Preview
+                    Official A4 Dual-Copy Fee Receipt Preview
                   </p>
                   <h3 className="text-lg font-extrabold text-[var(--erp-ink)]">
                     {previewReceipt.receiptNumber}
@@ -2010,90 +2378,262 @@ export function FeesManagementPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setPreviewReceipt(null)}
+                  onClick={() => {
+                    setPreviewReceipt(null);
+                    setPreviewDetail(null);
+                  }}
                   className="rounded-xl p-1.5 text-[var(--erp-ink-muted)]"
+                  aria-label="Close receipt preview"
                 >
                   <X className="h-5 w-5" />
                 </button>
               </div>
 
-              <div className="rounded-2xl border border-[var(--erp-border-subtle)] bg-[#FBF8EF] p-5 text-[#0F3B2E]">
-                <div className="flex items-start justify-between border-b border-[#0F3B2E]/15 pb-3">
-                  <div>
-                    <p className="text-base font-extrabold">
-                      {session?.tenant.name}
-                    </p>
-                    <p className="text-xs opacity-75">
-                      Branch: {previewReceipt.branch.name} (
-                      {previewReceipt.branch.code})
-                    </p>
-                  </div>
-                  <div className="text-right text-xs">
-                    <p className="font-extrabold">
-                      FY {previewReceipt.financialYear}
-                    </p>
-                    <p>{formatDate(previewReceipt.issuedAt)}</p>
-                  </div>
-                </div>
+              {previewLoading && !previewDetail ? (
+                <p className="py-10 text-center text-sm text-[var(--erp-ink-muted)]">
+                  Loading full Student Copy & Centre Copy preview...
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {(['STUDENT COPY', 'CENTRE COPY'] as const).map(
+                    (copyLabel, idx) => {
+                      const d = previewDetail;
+                      const tenantName = d?.tenantName ?? session?.tenant.name ?? '';
+                      const branchName = d?.branch.name ?? previewReceipt.branch.name;
+                      const branchCode = d?.branch.code ?? previewReceipt.branch.code;
+                      const branchAddress = d?.branch.address ?? null;
+                      const fy = d?.financialYear ?? previewReceipt.financialYear;
+                      const issuedAt = d?.issuedAt ?? previewReceipt.issuedAt;
+                      const isReversed = d?.isReversed ?? previewReceipt.isReversed;
+                      const studentName =
+                        d?.studentName ?? previewReceipt.admission.studentName;
+                      const studentPhone =
+                        d?.studentPhone ?? previewReceipt.admission.phone;
+                      const admissionNumber =
+                        d?.admissionNumber ??
+                        previewReceipt.admission.admissionNumber;
+                      const courseName =
+                        d?.courseName ?? previewReceipt.admission.course.name;
+                      const batchCode =
+                        d?.batchCode ?? previewReceipt.admission.batch.code;
+                      const installmentTitle =
+                        d?.installmentTitle ??
+                        previewReceipt.payment.installment.title;
+                      const paymentMethod =
+                        d?.paymentMethod ?? previewReceipt.paymentMethod;
+                      const txRef =
+                        d?.transactionReference ??
+                        previewReceipt.transactionReference;
+                      const issuedByName =
+                        d?.issuedByName ?? previewReceipt.issuedBy.fullName;
+                      const amountRupees =
+                        d?.amountRupees ?? previewReceipt.amountRupees;
 
-                {previewReceipt.isReversed ? (
-                  <div className="mt-3 rounded-lg bg-red-100 px-3 py-1.5 text-center text-xs font-extrabold text-red-700">
-                    ** REVERSED / CANCELLED RECEIPT **
-                  </div>
-                ) : null}
+                      return (
+                        <React.Fragment key={copyLabel}>
+                          {idx === 1 ? (
+                            <div className="flex items-center gap-2 py-0.5 text-[10px] font-bold tracking-widest text-[var(--erp-ink-muted)] uppercase">
+                              <span className="flex-1 border-t border-dashed border-[var(--erp-border-subtle)]" />
+                              Cut Here
+                              <span className="flex-1 border-t border-dashed border-[var(--erp-border-subtle)]" />
+                            </div>
+                          ) : null}
 
-                <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <p className="opacity-65">Student Name</p>
-                    <p className="font-bold">
-                      {previewReceipt.admission.studentName}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="opacity-65">Admission #</p>
-                    <p className="font-bold">
-                      {previewReceipt.admission.admissionNumber}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="opacity-65">Course & Batch</p>
-                    <p className="font-semibold">
-                      {previewReceipt.admission.course.name} (
-                      {previewReceipt.admission.batch.code})
-                    </p>
-                  </div>
-                  <div>
-                    <p className="opacity-65">Particulars</p>
-                    <p className="font-semibold">
-                      {previewReceipt.payment.installment.title}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="opacity-65">Payment Mode</p>
-                    <p className="font-semibold">
-                      {previewReceipt.paymentMethod}
-                      {previewReceipt.transactionReference
-                        ? ` (${previewReceipt.transactionReference})`
-                        : ''}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="opacity-65">Issued By</p>
-                    <p className="font-semibold">
-                      {previewReceipt.issuedBy.fullName}
-                    </p>
-                  </div>
-                </div>
+                          <div className="relative overflow-hidden rounded-xl border border-[#0F3B2E] bg-white p-4 text-[#0F3B2E]">
+                            {d?.hasTemplateImage && d.templateConfigId ? (
+                              <AuthAssetImage
+                                path={
+                                  isStudent
+                                    ? `/fees/my-receipt-templates/${d.templateConfigId}/asset/template`
+                                    : `/fees/receipt-templates/${d.templateConfigId}/asset/template`
+                                }
+                                alt="Center Receipt Format"
+                                className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-15"
+                              />
+                            ) : null}
 
-                <div className="mt-4 flex items-center justify-between rounded-xl bg-[#0F3B2E] px-4 py-3 text-white">
-                  <span className="text-xs font-bold uppercase">
-                    Total Received
-                  </span>
-                  <span className="text-lg font-extrabold">
-                    {formatRupees(previewReceipt.amountRupees)}
-                  </span>
+                            <div className="relative z-10 space-y-2.5 text-[11px]">
+                              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#0F3B2E]/20 pb-2">
+                                <div>
+                                  <p className="text-sm font-extrabold uppercase">
+                                    {tenantName}
+                                  </p>
+                                  <p className="text-[10px] opacity-80">
+                                    Branch: {branchName} ({branchCode})
+                                    {branchAddress ? ` | ${branchAddress}` : ''}
+                                  </p>
+                                </div>
+                                <div className="text-right">
+                                  <span
+                                    className={cn(
+                                      'inline-block rounded px-2 py-0.5 text-[10px] font-extrabold text-white',
+                                      copyLabel === 'STUDENT COPY'
+                                        ? 'bg-[#0F3B2E]'
+                                        : 'bg-[#6B3D0F]',
+                                    )}
+                                  >
+                                    {copyLabel}
+                                  </span>
+                                  <p className="mt-0.5 text-[10px] font-bold">
+                                    FY {fy} • {formatDate(issuedAt)}
+                                  </p>
+                                </div>
+                              </div>
+
+                              {isReversed ? (
+                                <div className="rounded bg-red-100 px-2 py-1 text-center text-[10px] font-extrabold text-red-700">
+                                  ** REVERSED / CANCELLED **
+                                </div>
+                              ) : null}
+
+                              <div className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg border border-[#0F3B2E]/15 bg-[#FBF8EF]/85 p-2.5 sm:grid-cols-4">
+                                <div>
+                                  <span className="opacity-65">Receipt #: </span>
+                                  <span className="font-bold">
+                                    {previewReceipt.receiptNumber}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="opacity-65">Admission #: </span>
+                                  <span className="font-bold">{admissionNumber}</span>
+                                </div>
+                                <div>
+                                  <span className="opacity-65">Student: </span>
+                                  <span className="font-bold">{studentName}</span>
+                                </div>
+                                <div>
+                                  <span className="opacity-65">Phone: </span>
+                                  <span className="font-bold">{studentPhone}</span>
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <span className="opacity-65">Course & Batch: </span>
+                                  <span className="font-semibold">
+                                    {courseName} ({batchCode})
+                                  </span>
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <span className="opacity-65">Mode: </span>
+                                  <span className="font-semibold">
+                                    {paymentMethod}
+                                    {txRef ? ` (${txRef})` : ''} •{' '}
+                                    {installmentTitle}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {d ? (
+                                <div className="grid grid-cols-2 gap-2 rounded-lg bg-[#0F3B2E] px-3 py-1.5 text-[11px] font-bold text-white sm:grid-cols-4">
+                                  <span>Net Fee: {formatRupees(d.netFeeRupees)}</span>
+                                  <span>This Receipt: {formatRupees(amountRupees)}</span>
+                                  <span>Total Paid: {formatRupees(d.totalPaidRupees)}</span>
+                                  <span>Balance: {formatRupees(d.balanceDueRupees)}</span>
+                                </div>
+                              ) : null}
+
+                              {d ? (
+                                <div className="grid gap-2 sm:grid-cols-2">
+                                  <div className="rounded-lg border border-[#0F3B2E]/15 p-2">
+                                    <p className="mb-1 text-[10px] font-extrabold uppercase">
+                                      Previous Payment History
+                                    </p>
+                                    {d.paymentHistory.length === 0 ? (
+                                      <p className="text-[10px] opacity-70">
+                                        No prior payments recorded.
+                                      </p>
+                                    ) : (
+                                      <div className="space-y-0.5 text-[10px]">
+                                        {d.paymentHistory.slice(0, 5).map((h) => (
+                                          <div
+                                            key={h.id}
+                                            className={cn(
+                                              'flex justify-between gap-2',
+                                              h.isCurrent && 'font-bold',
+                                              h.isReversed && 'text-red-700 line-through',
+                                            )}
+                                          >
+                                            <span>
+                                              {h.receiptNumber} ({h.paymentMethod})
+                                            </span>
+                                            <span>{formatRupees(h.amountRupees)}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <div className="rounded-lg border border-[#0F3B2E]/15 p-2">
+                                    <p className="mb-1 text-[10px] font-extrabold uppercase">
+                                      Pending Installment Schedule
+                                    </p>
+                                    {d.pendingInstallments.length === 0 ? (
+                                      <p className="text-[10px] font-semibold text-emerald-700">
+                                        All scheduled installments paid in full.
+                                      </p>
+                                    ) : (
+                                      <div className="space-y-0.5 text-[10px]">
+                                        {d.pendingInstallments.slice(0, 5).map((inst) => (
+                                          <div
+                                            key={inst.id}
+                                            className="flex justify-between gap-2"
+                                          >
+                                            <span>
+                                              {inst.title} (Due {formatDate(inst.dueDate)})
+                                            </span>
+                                            <span className="font-bold text-amber-800">
+                                              {formatRupees(inst.remainingRupees)}
+                                            </span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              ) : null}
+
+                              <div className="grid gap-2 border-t border-[#0F3B2E]/15 pt-2 sm:grid-cols-3">
+                                <div className="sm:col-span-2">
+                                  <p className="text-[10px] font-extrabold uppercase">
+                                    Terms & Conditions
+                                  </p>
+                                  <p className="mt-0.5 whitespace-pre-line text-[9.5px] leading-snug opacity-80">
+                                    {d?.termsAndConditions ??
+                                      '1. Fees once paid are non-refundable and non-transferable.'}
+                                  </p>
+                                </div>
+                                <div className="flex flex-col items-end justify-end text-right">
+                                  {d?.hasSignatureImage && d.templateConfigId ? (
+                                    <AuthAssetImage
+                                      path={
+                                        isStudent
+                                          ? `/fees/my-receipt-templates/${d.templateConfigId}/asset/signature`
+                                          : `/fees/receipt-templates/${d.templateConfigId}/asset/signature`
+                                      }
+                                      alt="Digital Signature"
+                                      className="mb-1 h-9 max-w-[120px] object-contain"
+                                    />
+                                  ) : (
+                                    <span className="mb-1 text-[9px] italic opacity-70">
+                                      [System Digitally Verified]
+                                    </span>
+                                  )}
+                                  <div className="w-full border-t border-[#0F3B2E]/40 pt-1">
+                                    <p className="text-[10px] font-bold">
+                                      {d?.signatoryName ?? issuedByName}
+                                    </p>
+                                    <p className="text-[9px] opacity-75">
+                                      {d?.signatoryTitle ?? 'Authorized Signatory'}
+                                    </p>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </React.Fragment>
+                      );
+                    },
+                  )}
                 </div>
-              </div>
+              )}
 
               <div className="flex justify-end gap-2">
                 <DimensionalButton
@@ -2116,7 +2656,7 @@ export function FeesManagementPage() {
                   }
                 >
                   <Download className="h-4 w-4" />
-                  Download PDF
+                  Download A4 PDF
                 </DimensionalButton>
               </div>
             </div>

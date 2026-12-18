@@ -12,8 +12,11 @@ import {
   Query,
   Req,
   Res,
+  UploadedFiles,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { PERMISSIONS } from '@erp/shared';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
@@ -32,6 +35,7 @@ import {
   RecordPaymentDto,
   StudentPayFeeDto,
   UpdateRazorpayConfigDto,
+  UpsertFeeReceiptTemplateDto,
   VerifyRazorpayPaymentDto,
 } from './dto/fees.dto';
 import { FeesService } from './fees.service';
@@ -114,6 +118,19 @@ export class FeesController {
     return this.feesService.listReceipts(user, query);
   }
 
+  @Get('receipts/:id/preview')
+  @RequirePermissions(PERMISSIONS.FEES_READ)
+  @ApiOperation({
+    summary:
+      'Get auto-populated dual-copy fee receipt data (history, pending installments, terms, signature)',
+  })
+  getReceiptPreview(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.feesService.getReceiptPreview(user, id);
+  }
+
   @Get('receipts/:id/pdf')
   @RequirePermissions(PERMISSIONS.FEES_READ)
   @ApiOperation({ summary: 'Download printable PDF fee receipt' })
@@ -130,6 +147,115 @@ export class FeesController {
     );
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(file.buffer);
+  }
+
+  @Get('receipt-templates')
+  @RequirePermissions(PERMISSIONS.FEES_READ)
+  @ApiOperation({
+    summary: 'List center fee receipt format, digital signature, and terms configurations',
+  })
+  listReceiptTemplates(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.feesService.listReceiptTemplates(user, branchId);
+  }
+
+  @Post('receipt-templates')
+  @RequirePermissions(PERMISSIONS.FEES_WRITE)
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [
+        { name: 'templateFile', maxCount: 1 },
+        { name: 'signatureFile', maxCount: 1 },
+      ],
+      { limits: { fileSize: 5 * 1024 * 1024 } },
+    ),
+  )
+  @ApiOperation({
+    summary:
+      'Upload or update center fee receipt format image, digital signature, and terms & conditions',
+  })
+  upsertReceiptTemplate(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpsertFeeReceiptTemplateDto,
+    @UploadedFiles()
+    files: {
+      templateFile?: Array<{
+        buffer: Buffer;
+        mimetype: string;
+        originalname: string;
+        size: number;
+      }>;
+      signatureFile?: Array<{
+        buffer: Buffer;
+        mimetype: string;
+        originalname: string;
+        size: number;
+      }>;
+    },
+    @Req() req: Request,
+  ) {
+    return this.feesService.upsertReceiptTemplate(
+      user,
+      dto,
+      files ?? {},
+      req.ip,
+    );
+  }
+
+  @Get('receipt-templates/:id/asset/:kind')
+  @RequirePermissions(PERMISSIONS.FEES_READ)
+  @ApiOperation({
+    summary: 'Stream uploaded receipt format or digital signature image asset',
+  })
+  async getReceiptTemplateAsset(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('kind') kind: string,
+    @Res() res: Response,
+  ) {
+    if (kind !== 'template' && kind !== 'signature') {
+      throw new BadRequestException('kind must be "template" or "signature"');
+    }
+    const asset = await this.feesService.getReceiptTemplateAsset(user, id, kind);
+    res.setHeader('Content-Type', asset.mimeType);
+    res.setHeader('Content-Disposition', `inline; filename="${asset.fileName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(asset.buffer);
+  }
+
+  @Get('my-receipt-templates/:id/asset/:kind')
+  @RequirePermissions(PERMISSIONS.FEES_READ_OWN)
+  @ApiOperation({
+    summary: 'Student access to receipt format/signature image asset for own receipt preview',
+  })
+  async getMyReceiptTemplateAsset(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('kind') kind: string,
+    @Res() res: Response,
+  ) {
+    if (kind !== 'template' && kind !== 'signature') {
+      throw new BadRequestException('kind must be "template" or "signature"');
+    }
+    const asset = await this.feesService.getReceiptTemplateAsset(user, id, kind);
+    res.setHeader('Content-Type', asset.mimeType);
+    res.setHeader('Content-Disposition', `inline; filename="${asset.fileName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(asset.buffer);
+  }
+
+  @Delete('receipt-templates/:id')
+  @RequirePermissions(PERMISSIONS.FEES_WRITE)
+  @ApiOperation({ summary: 'Delete a center fee receipt format configuration' })
+  deleteReceiptTemplate(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return this.feesService.deleteReceiptTemplate(user, id, req.ip);
   }
 
   @Get('ledger')
@@ -314,6 +440,16 @@ export class FeesController {
       throw new BadRequestException('Invalid Razorpay webhook signature');
     }
     return { received: true };
+  }
+
+  @Get('my-receipts/:id/preview')
+  @RequirePermissions(PERMISSIONS.FEES_READ_OWN)
+  @ApiOperation({ summary: 'Student self-service dual-copy receipt preview data' })
+  getMyReceiptPreview(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.feesService.getReceiptPreview(user, id);
   }
 
   @Get('my-receipts/:id/pdf')
