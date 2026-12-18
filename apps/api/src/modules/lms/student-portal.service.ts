@@ -335,7 +335,19 @@ export class StudentPortalService {
         });
 
         const certificates = await tx.certificate.findMany({
-          where: { tenantId: actor.tenantId, studentUserId: actor.userId },
+          where: {
+            tenantId: actor.tenantId,
+            studentUserId: actor.userId,
+            status: 'ISSUED',
+            batch: {
+              enrollments: {
+                some: {
+                  studentUserId: actor.userId,
+                  status: { in: ['ACTIVE', 'COMPLETED'] },
+                },
+              },
+            },
+          },
           orderBy: { issuedAt: 'desc' },
           select: {
             id: true,

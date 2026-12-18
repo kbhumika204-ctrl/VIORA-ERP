@@ -150,7 +150,9 @@ export function CertificatesManagementPage() {
   // Issue form modal
   const [issueOpen, setIssueOpen] = React.useState(false);
   const [batchId, setBatchId] = React.useState('');
-  const [studentUserId, setStudentUserId] = React.useState('');
+  const [selectedStudentIds, setSelectedStudentIds] = React.useState<string[]>(
+    [],
+  );
   const [title, setTitle] = React.useState('');
   const [grade, setGrade] = React.useState('A+');
   const [templateKey, setTemplateKey] =
@@ -208,18 +210,23 @@ export function CertificatesManagementPage() {
   React.useEffect(() => {
     if (!batchId) {
       setEnrollments([]);
-      setStudentUserId('');
+      setSelectedStudentIds([]);
       return;
     }
     void apiFetch<{ enrollments?: BatchDetailEnrollment[] }>(
       `/academics/batches/${batchId}`,
     )
       .then((detail) => {
-        const list = detail.enrollments ?? [];
+        const list = (detail.enrollments ?? []).filter(
+          (e) => e.status === 'ACTIVE' || e.status === 'COMPLETED',
+        );
         setEnrollments(list);
-        setStudentUserId(list[0]?.studentUser?.id ?? list[0]?.studentUserId ?? '');
+        setSelectedStudentIds([]);
       })
-      .catch(() => setEnrollments([]));
+      .catch(() => {
+        setEnrollments([]);
+        setSelectedStudentIds([]);
+      });
   }, [batchId, apiFetch]);
 
   const handleUploadTemplate = async (e: React.FormEvent) => {
@@ -281,15 +288,59 @@ export function CertificatesManagementPage() {
     }
   };
 
+  const selectedBatch = batches.find((b) => b.id === batchId) ?? null;
+  const certifiedInBatchSet = React.useMemo(
+    () =>
+      new Set(
+        certificates
+          .filter((c) => c.batch.id === batchId)
+          .map((c) => c.studentUser.id),
+      ),
+    [certificates, batchId],
+  );
+  const eligibleStudentIds = React.useMemo(
+    () =>
+      enrollments
+        .filter((enr) => {
+          const sid = enr.studentUser?.id ?? enr.studentUserId ?? '';
+          if (!sid || certifiedInBatchSet.has(sid)) return false;
+          if (
+            requireCompletedBatch &&
+            enr.status !== 'COMPLETED' &&
+            selectedBatch?.status !== 'COMPLETED'
+          ) {
+            return false;
+          }
+          return true;
+        })
+        .map((enr) => enr.studentUser?.id ?? enr.studentUserId ?? ''),
+    [enrollments, certifiedInBatchSet, requireCompletedBatch, selectedBatch?.status],
+  );
+  const allEligibleSelected =
+    eligibleStudentIds.length > 0 &&
+    eligibleStudentIds.every((id) => selectedStudentIds.includes(id));
+
   const handleIssue = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (selectedStudentIds.length === 0) {
+      pushToast({
+        variant: 'warning',
+        title: 'Select Students',
+        description: 'Select one or more enrolled students (or click Select All).',
+      });
+      return;
+    }
     setSubmitting(true);
     try {
-      const created = await apiFetch<CertificateRecord>('/certificates', {
+      const res = await apiFetch<{
+        issuedCount: number;
+        skippedCount: number;
+        certificates: Array<{ status: string; certificateNumber: string }>;
+      }>('/certificates/bulk', {
         method: 'POST',
         body: JSON.stringify({
           batchId,
-          studentUserId,
+          studentUserIds: selectedStudentIds,
           title,
           grade: grade || undefined,
           templateKey,
@@ -301,21 +352,26 @@ export function CertificatesManagementPage() {
           requireCompletedBatch,
         }),
       });
+      const firstStatus = res.certificates[0]?.status;
       pushToast({
         variant: 'success',
         title:
-          created.status === 'ISSUED'
-            ? 'Certificate Issued'
-            : 'Submitted for Approval',
-        description: `${created.certificateNumber} created.`,
+          firstStatus === 'PENDING_APPROVAL'
+            ? `Submitted ${res.issuedCount} Certificate(s) for Approval`
+            : `Generated ${res.issuedCount} Certificate(s)`,
+        description:
+          res.skippedCount > 0
+            ? `${res.skippedCount} ineligible or already certified student(s) skipped.`
+            : `${res.certificates[0]?.certificateNumber ?? 'Certificates'} ready in Student Portal.`,
       });
       setIssueOpen(false);
       setTitle('');
+      setSelectedStudentIds([]);
       await loadData();
     } catch (err) {
       pushToast({
         variant: 'error',
-        title: 'Could not issue certificate',
+        title: 'Could not issue certificate(s)',
         description: err instanceof Error ? err.message : 'Request failed.',
       });
     } finally {
@@ -663,7 +719,10 @@ export function CertificatesManagementPage() {
           role="dialog"
           aria-modal="true"
         >
-          <SurfaceCard elevation="pop" className="w-full max-w-lg space-y-4">
+          <SurfaceCard
+            elevation="pop"
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto space-y-4"
+          >
             <div className="flex items-center justify-between border-b border-[var(--erp-border-subtle)] pb-2">
               <h3 className="text-base font-extrabold text-[var(--g900)]">
                 Generate Completion Certificate
@@ -690,24 +749,90 @@ export function CertificatesManagementPage() {
                 </SelectInput>
               </FormField>
 
-              <FormField id="cert-student" label="Enrolled Student">
-                <SelectInput
-                  id="cert-student"
-                  value={studentUserId}
-                  onChange={(e) => setStudentUserId(e.target.value)}
-                  required
-                >
-                  <option value="">Select Student</option>
-                  {enrollments.map((enr) => (
-                    <option
-                      key={enr.id}
-                      value={enr.studentUser?.id ?? enr.studentUserId ?? ''}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[var(--erp-ink)]">
+                    Enrolled Students ({selectedStudentIds.length} of{' '}
+                    {eligibleStudentIds.length} selected)
+                  </span>
+                  {eligibleStudentIds.length > 0 ? (
+                    <DimensionalButton
+                      type="button"
+                      variant="cream"
+                      size="sm"
+                      onClick={() =>
+                        setSelectedStudentIds(
+                          allEligibleSelected ? [] : eligibleStudentIds,
+                        )
+                      }
                     >
-                      {enr.studentUser.fullName} ({enr.status})
-                    </option>
-                  ))}
-                </SelectInput>
-              </FormField>
+                      {allEligibleSelected
+                        ? 'Clear Selection'
+                        : `Select All (${eligibleStudentIds.length})`}
+                    </DimensionalButton>
+                  ) : null}
+                </div>
+
+                <div className="max-h-44 space-y-1 overflow-y-auto rounded-xl border border-[var(--erp-border-subtle)] bg-[var(--erp-surface-solid)] p-2">
+                  {!batchId ? (
+                    <p className="py-3 text-center text-xs text-[var(--erp-ink-muted)]">
+                      Select a batch to view enrolled students.
+                    </p>
+                  ) : enrollments.length === 0 ? (
+                    <p className="py-3 text-center text-xs text-[var(--erp-ink-muted)]">
+                      No active or completed students enrolled in this batch.
+                    </p>
+                  ) : (
+                    enrollments.map((enr) => {
+                      const sid = enr.studentUser?.id ?? enr.studentUserId ?? '';
+                      const alreadyCertified = certifiedInBatchSet.has(sid);
+                      const needsCompletedBlock =
+                        requireCompletedBatch &&
+                        enr.status !== 'COMPLETED' &&
+                        selectedBatch?.status !== 'COMPLETED';
+                      const disabled = alreadyCertified || needsCompletedBlock;
+                      const checked =
+                        !disabled && selectedStudentIds.includes(sid);
+                      return (
+                        <label
+                          key={enr.id}
+                          className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs ${
+                            disabled
+                              ? 'cursor-not-allowed opacity-60'
+                              : 'cursor-pointer hover:bg-[var(--erp-surface-recessed)]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 font-semibold text-[var(--erp-ink)]">
+                            <input
+                              type="checkbox"
+                              disabled={disabled}
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedStudentIds((prev) =>
+                                    prev.includes(sid) ? prev : [...prev, sid],
+                                  );
+                                } else {
+                                  setSelectedStudentIds((prev) =>
+                                    prev.filter((id) => id !== sid),
+                                  );
+                                }
+                              }}
+                              className="h-4 w-4 accent-[var(--g800)]"
+                            />
+                            {enr.studentUser.fullName}
+                          </span>
+                          <span className="text-[11px] text-[var(--erp-ink-muted)]">
+                            {alreadyCertified
+                              ? 'Already Issued'
+                              : `${enr.status}`}
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
 
               <FormField id="cert-title" label="Certificate Title">
                 <TextInput
@@ -774,7 +899,24 @@ export function CertificatesManagementPage() {
                 <input
                   type="checkbox"
                   checked={requireCompletedBatch}
-                  onChange={(e) => setRequireCompletedBatch(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setRequireCompletedBatch(checked);
+                    if (checked) {
+                      setSelectedStudentIds((prev) =>
+                        prev.filter((sid) => {
+                          const enr = enrollments.find(
+                            (x) =>
+                              (x.studentUser?.id ?? x.studentUserId) === sid,
+                          );
+                          return (
+                            enr?.status === 'COMPLETED' ||
+                            selectedBatch?.status === 'COMPLETED'
+                          );
+                        }),
+                      );
+                    }
+                  }}
                 />
                 Enforce Course/Batch Completion Status (`COMPLETED`)
               </label>
@@ -801,9 +943,11 @@ export function CertificatesManagementPage() {
                   variant="purple"
                   size="sm"
                   type="submit"
-                  disabled={submitting || !studentUserId}
+                  disabled={submitting || selectedStudentIds.length === 0}
                 >
-                  {submitting ? 'Generating...' : 'Generate'}
+                  {submitting
+                    ? 'Generating...'
+                    : `Generate Certificates (${selectedStudentIds.length})`}
                 </DimensionalButton>
               </div>
             </form>

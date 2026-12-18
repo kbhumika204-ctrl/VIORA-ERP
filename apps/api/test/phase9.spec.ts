@@ -300,6 +300,67 @@ describe('Phase 9 — Notifications, Reminders, Consent & Certificate Lifecycle'
     expect(verifyRes.body.email).toBeUndefined();
     expect(verifyRes.body.phone).toBeUndefined();
 
+    // Enrolled student sees their own ISSUED certificate; un-enrolled student 2 sees none
+    const myCertsRes = await request(app.getHttpServer())
+      .get('/api/v1/certificates/my')
+      .set('Authorization', `Bearer ${studentToken}`)
+      .expect(200);
+    expect(myCertsRes.body).toHaveLength(1);
+    expect(myCertsRes.body[0].id).toBe(certId);
+
+    const stu2Signup = await request(app.getHttpServer())
+      .post('/api/v1/auth/signup')
+      .send({
+        tenantSlug: slug,
+        branchCode: 'P9-01',
+        fullName: 'Meera Unenrolled',
+        email: 'meera.p9@test.local',
+        password: 'StudentPassword123!',
+      })
+      .expect(201);
+    const student2Token = stu2Signup.body.accessToken as string;
+    const student2Id = stu2Signup.body.user.id as string;
+
+    const s2CertsBefore = await request(app.getHttpServer())
+      .get('/api/v1/certificates/my')
+      .set('Authorization', `Bearer ${student2Token}`)
+      .expect(200);
+    expect(s2CertsBefore.body).toHaveLength(0);
+
+    // Student 2 cannot download student 1's certificate PDF
+    await request(app.getHttpServer())
+      .get(`/api/v1/certificates/my/${certId}/pdf`)
+      .set('Authorization', `Bearer ${student2Token}`)
+      .expect(404);
+
+    // Enroll Student 2 and bulk-generate certificates (Select All flow: skips already-certified Student 1)
+    await request(app.getHttpServer())
+      .post(`/api/v1/academics/batches/${batchId}/enrollments/bulk`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({ studentUserIds: [student2Id], feePaid: 0 })
+      .expect(201);
+
+    const bulkCertRes = await request(app.getHttpServer())
+      .post('/api/v1/certificates/bulk')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({
+        batchId,
+        studentUserIds: [studentUserId, student2Id],
+        title: 'TypeScript Master Certificate',
+        grade: 'A',
+        templateKey: 'CLASSIC_FOREST',
+      })
+      .expect(201);
+    expect(bulkCertRes.body.issuedCount).toBe(1);
+    expect(bulkCertRes.body.skippedCount).toBe(1);
+
+    const s2CertsAfter = await request(app.getHttpServer())
+      .get('/api/v1/certificates/my')
+      .set('Authorization', `Bearer ${student2Token}`)
+      .expect(200);
+    expect(s2CertsAfter.body).toHaveLength(1);
+    expect(s2CertsAfter.body[0].studentUser.id).toBe(student2Id);
+
     // 6. Revoke with reason -> public verify reflects REVOKED
     await request(app.getHttpServer())
       .post(`/api/v1/certificates/${certId}/revoke`)
@@ -315,5 +376,12 @@ describe('Phase 9 — Notifications, Reminders, Consent & Certificate Lifecycle'
     expect(revokedVerify.body.revocationReason).toBe(
       'Administrative re-issuance test',
     );
+
+    // Student can no longer view REVOKED certificate on /certificates/my or dashboard
+    const myCertsAfterRevoke = await request(app.getHttpServer())
+      .get('/api/v1/certificates/my')
+      .set('Authorization', `Bearer ${studentToken}`)
+      .expect(200);
+    expect(myCertsAfterRevoke.body).toHaveLength(0);
   });
 });

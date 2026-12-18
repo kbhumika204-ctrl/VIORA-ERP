@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -9,6 +9,9 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  IsArray,
   IsBoolean,
   IsIn,
   IsOptional,
@@ -21,6 +24,7 @@ import { AuthenticatedUser } from '../../common/auth/auth.types';
 import { validateTemplateImageUpload } from '../../common/storage/file-security.util';
 import { LocalPrivateStorageAdapter } from '../../common/storage/local-private-storage.adapter';
 import { AppEnv } from '../../config/env.schema';
+import { Prisma, PrismaClient } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService, RecordAuditEntry } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -103,6 +107,66 @@ export class IssueCertificateDto {
   @ApiPropertyOptional({
     description:
       'If true, enforces that the student enrollment or batch is marked COMPLETED.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  requireCompletedBatch?: boolean;
+}
+
+export class BulkIssueCertificatesDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  batchId!: string;
+
+  @ApiProperty({ type: [String], format: 'uuid' })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(100)
+  @IsUUID('all', { each: true })
+  studentUserIds!: string[];
+
+  @ApiProperty({ example: 'Certificate of Completion - Python Mastery' })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(160)
+  title!: string;
+
+  @ApiPropertyOptional({ example: 'A+' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  grade?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  remarks?: string;
+
+  @ApiPropertyOptional({ enum: TEMPLATE_KEYS })
+  @IsOptional()
+  @IsIn(TEMPLATE_KEYS)
+  templateKey?: CertificateTemplateKey;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Optional center certificate template & signature config ID',
+  })
+  @IsOptional()
+  @IsUUID()
+  templateConfigId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'If true (or issued by FACULTY), creates as PENDING_APPROVAL until approved by Admin.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  requireApproval?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'If true, enforces that each student enrollment or batch is marked COMPLETED.',
   })
   @IsOptional()
   @IsBoolean()
@@ -198,9 +262,7 @@ export class CertificatesService {
           where: {
             tenantId: actor.tenantId,
             ...(scopedBranchId ? { branchId: scopedBranchId } : {}),
-            ...(actor.roleCode === 'STUDENT'
-              ? { studentUserId: actor.userId, status: { not: 'PENDING_APPROVAL' } }
-              : {}),
+            ...this.studentCertificateScope(actor),
           },
           orderBy: { issuedAt: 'desc' },
           select: {
@@ -334,64 +396,16 @@ export class CertificatesService {
         }
 
         // Resolve center certificate template & signature config if applicable
-        let resolvedTemplateConfigId: string | null = null;
-        if (dto.templateConfigId) {
-          const tpl = await tx.certificateTemplateConfig.findFirst({
-            where: {
-              id: dto.templateConfigId,
-              tenantId: actor.tenantId,
-              branchId: batch.branchId,
-              isActive: true,
-            },
-            select: { id: true, courseId: true },
+        const { resolvedTemplateConfigId, resolvedTemplateKey } =
+          await this.resolveTemplateSelection(tx, {
+            tenantId: actor.tenantId,
+            branchId: batch.branchId,
+            courseId: batch.courseId,
+            templateKey: dto.templateKey,
+            templateConfigId: dto.templateConfigId,
           });
-          if (!tpl) {
-            throw new NotFoundException(
-              'Selected center certificate template not found for this branch',
-            );
-          }
-          if (tpl.courseId && tpl.courseId !== batch.courseId) {
-            throw new BadRequestException(
-              'Selected template belongs to a different course',
-            );
-          }
-          resolvedTemplateConfigId = tpl.id;
-        } else if (dto.templateKey === 'CUSTOM_UPLOAD' || !dto.templateKey) {
-          const courseSpecific = await tx.certificateTemplateConfig.findFirst({
-            where: {
-              tenantId: actor.tenantId,
-              branchId: batch.branchId,
-              courseId: batch.courseId,
-              isActive: true,
-            },
-            select: { id: true },
-          });
-          const branchDefault = courseSpecific
-            ? null
-            : await tx.certificateTemplateConfig.findFirst({
-                where: {
-                  tenantId: actor.tenantId,
-                  branchId: batch.branchId,
-                  courseId: null,
-                  isActive: true,
-                },
-                select: { id: true },
-              });
-          resolvedTemplateConfigId =
-            courseSpecific?.id ?? branchDefault?.id ?? null;
 
-          if (dto.templateKey === 'CUSTOM_UPLOAD' && !resolvedTemplateConfigId) {
-            throw new BadRequestException(
-              'No uploaded certificate format found for this center/course. Upload a template first or select a built-in style.',
-            );
-          }
-        }
-
-        const resolvedTemplateKey: CertificateTemplateKey =
-          dto.templateKey ??
-          (resolvedTemplateConfigId ? 'CUSTOM_UPLOAD' : 'CLASSIC_FOREST');
-
-        const suffix = Date.now().toString(36).toUpperCase();
+        const suffix = `${Date.now().toString(36).toUpperCase()}${randomBytes(2).toString('hex').toUpperCase()}`;
         const certificateNumber = `CERT-${batch.branch.code.slice(0, 6).toUpperCase()}-${suffix}`;
 
         return tx.certificate.create({
@@ -465,6 +479,280 @@ export class CertificatesService {
     }
 
     return cert;
+  }
+
+  /** Enforce that students can only view their own ISSUED certificates for active/completed enrollments. */
+  private studentCertificateScope(
+    actor: AuthenticatedUser,
+  ): Prisma.CertificateWhereInput {
+    if (actor.roleCode !== 'STUDENT') return {};
+    return {
+      studentUserId: actor.userId,
+      status: 'ISSUED',
+      batch: {
+        enrollments: {
+          some: {
+            studentUserId: actor.userId,
+            status: { in: ['ACTIVE', 'COMPLETED'] },
+          },
+        },
+      },
+    };
+  }
+
+  private async resolveTemplateSelection(
+    tx: Pick<PrismaClient, 'certificateTemplateConfig'>,
+    input: {
+      tenantId: string;
+      branchId: string;
+      courseId: string;
+      templateKey?: CertificateTemplateKey;
+      templateConfigId?: string;
+    },
+  ): Promise<{
+    resolvedTemplateConfigId: string | null;
+    resolvedTemplateKey: CertificateTemplateKey;
+  }> {
+    let resolvedTemplateConfigId: string | null = null;
+    if (input.templateConfigId) {
+      const tpl = await tx.certificateTemplateConfig.findFirst({
+        where: {
+          id: input.templateConfigId,
+          tenantId: input.tenantId,
+          branchId: input.branchId,
+          isActive: true,
+        },
+        select: { id: true, courseId: true },
+      });
+      if (!tpl) {
+        throw new NotFoundException(
+          'Selected center certificate template not found for this branch',
+        );
+      }
+      if (tpl.courseId && tpl.courseId !== input.courseId) {
+        throw new BadRequestException(
+          'Selected template belongs to a different course',
+        );
+      }
+      resolvedTemplateConfigId = tpl.id;
+    } else if (input.templateKey === 'CUSTOM_UPLOAD' || !input.templateKey) {
+      const courseSpecific = await tx.certificateTemplateConfig.findFirst({
+        where: {
+          tenantId: input.tenantId,
+          branchId: input.branchId,
+          courseId: input.courseId,
+          isActive: true,
+        },
+        select: { id: true },
+      });
+      const branchDefault = courseSpecific
+        ? null
+        : await tx.certificateTemplateConfig.findFirst({
+            where: {
+              tenantId: input.tenantId,
+              branchId: input.branchId,
+              courseId: null,
+              isActive: true,
+            },
+            select: { id: true },
+          });
+      resolvedTemplateConfigId =
+        courseSpecific?.id ?? branchDefault?.id ?? null;
+
+      if (input.templateKey === 'CUSTOM_UPLOAD' && !resolvedTemplateConfigId) {
+        throw new BadRequestException(
+          'No uploaded certificate format found for this center/course. Upload a template first or select a built-in style.',
+        );
+      }
+    }
+
+    const resolvedTemplateKey: CertificateTemplateKey =
+      input.templateKey ??
+      (resolvedTemplateConfigId ? 'CUSTOM_UPLOAD' : 'CLASSIC_FOREST');
+
+    return { resolvedTemplateConfigId, resolvedTemplateKey };
+  }
+
+  /** Bulk-issue completion certificates for multiple enrolled students in one batch. */
+  async bulkIssueCertificates(
+    actor: AuthenticatedUser,
+    dto: BulkIssueCertificatesDto,
+    ipAddress?: string,
+  ) {
+    const needsApproval =
+      dto.requireApproval === true || actor.roleCode === 'FACULTY';
+    const uniqueStudentIds = [...new Set(dto.studentUserIds)];
+
+    const result = await this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        const batch = await tx.batch.findFirst({
+          where: { id: dto.batchId, tenantId: actor.tenantId },
+          select: {
+            id: true,
+            branchId: true,
+            courseId: true,
+            status: true,
+            branch: { select: { code: true } },
+            course: { select: { name: true } },
+          },
+        });
+        if (!batch) {
+          throw new NotFoundException('Batch not found');
+        }
+        if (
+          actor.roleCode !== 'SUPER_ADMIN' &&
+          batch.branchId !== actor.branchId
+        ) {
+          throw new ForbiddenException(
+            'Cannot issue certificates for another branch',
+          );
+        }
+
+        const { resolvedTemplateConfigId, resolvedTemplateKey } =
+          await this.resolveTemplateSelection(tx, {
+            tenantId: actor.tenantId,
+            branchId: batch.branchId,
+            courseId: batch.courseId,
+            templateKey: dto.templateKey,
+            templateConfigId: dto.templateConfigId,
+          });
+
+        const [enrollments, existingCerts] = await Promise.all([
+          tx.batchEnrollment.findMany({
+            where: {
+              tenantId: actor.tenantId,
+              batchId: batch.id,
+              studentUserId: { in: uniqueStudentIds },
+              status: { in: ['ACTIVE', 'COMPLETED'] },
+            },
+            select: { studentUserId: true, status: true },
+          }),
+          tx.certificate.findMany({
+            where: {
+              tenantId: actor.tenantId,
+              batchId: batch.id,
+              studentUserId: { in: uniqueStudentIds },
+            },
+            select: { studentUserId: true },
+          }),
+        ]);
+
+        const alreadyIssuedSet = new Set(existingCerts.map((c) => c.studentUserId));
+        const eligibleEnrollments = enrollments.filter((enr) => {
+          if (alreadyIssuedSet.has(enr.studentUserId)) return false;
+          if (
+            dto.requireCompletedBatch &&
+            enr.status !== 'COMPLETED' &&
+            batch.status !== 'COMPLETED'
+          ) {
+            return false;
+          }
+          return true;
+        });
+
+        if (eligibleEnrollments.length === 0) {
+          throw new BadRequestException(
+            dto.requireCompletedBatch
+              ? 'No eligible enrolled students found (either already certified or batch/enrollment not COMPLETED).'
+              : 'All selected enrolled students already have a certificate for this batch.',
+          );
+        }
+
+        const createdCerts: Array<{
+          id: string;
+          branchId: string;
+          certificateNumber: string;
+          status: string;
+          title: string;
+          course: { name: string };
+          studentUser: { id: string; fullName: string };
+        }> = [];
+
+        for (const enr of eligibleEnrollments) {
+          const suffix = `${Date.now().toString(36).toUpperCase()}${randomBytes(2).toString('hex').toUpperCase()}`;
+          const certificateNumber = `CERT-${batch.branch.code.slice(0, 6).toUpperCase()}-${suffix}`;
+          const created = await tx.certificate.create({
+            data: {
+              tenantId: actor.tenantId,
+              branchId: batch.branchId,
+              courseId: batch.courseId,
+              batchId: batch.id,
+              studentUserId: enr.studentUserId,
+              issuedByUserId: actor.userId,
+              approvedByUserId: needsApproval ? null : actor.userId,
+              approvedAt: needsApproval ? null : new Date(),
+              certificateNumber,
+              templateKey: resolvedTemplateKey,
+              templateConfigId: resolvedTemplateConfigId,
+              status: needsApproval ? 'PENDING_APPROVAL' : 'ISSUED',
+              title: dto.title.trim(),
+              grade: dto.grade?.trim() || null,
+              remarks: dto.remarks?.trim() || null,
+            },
+            select: {
+              id: true,
+              branchId: true,
+              certificateNumber: true,
+              status: true,
+              title: true,
+              course: { select: { name: true } },
+              studentUser: { select: { id: true, fullName: true } },
+            },
+          });
+          createdCerts.push(created);
+        }
+
+        return {
+          branchId: batch.branchId,
+          batchId: batch.id,
+          issuedCount: createdCerts.length,
+          skippedCount: uniqueStudentIds.length - createdCerts.length,
+          certificates: createdCerts,
+        };
+      },
+    );
+
+    if (result.issuedCount > 0) {
+      await this.recordAudit(actor, {
+        tenantId: actor.tenantId,
+        branchId: result.branchId,
+        actorUserId: actor.userId,
+        action: needsApproval
+          ? 'CERTIFICATES_BULK_SUBMITTED_FOR_APPROVAL'
+          : 'CERTIFICATES_BULK_ISSUED',
+        resourceType: 'certificates',
+        resourceId: result.batchId,
+        metadata: {
+          issuedCount: result.issuedCount,
+          skippedCount: result.skippedCount,
+        },
+        ipAddress,
+      });
+
+      for (const cert of result.certificates) {
+        if (cert.status === 'ISSUED') {
+          await this.notifications.dispatchNotification({
+            tenantId: actor.tenantId,
+            branchId: cert.branchId,
+            userId: cert.studentUser.id,
+            actorRole: actor.roleCode,
+            type: 'CERTIFICATE_ISSUED',
+            title: `Certificate Issued: ${cert.title}`,
+            message: `Your certificate ${cert.certificateNumber} for ${cert.course.name} has been issued and is ready to download.`,
+            actionNav: 'student_portal',
+            dedupKey: `cert-issued:${cert.id}`,
+          });
+        }
+      }
+    }
+
+    return result;
   }
 
   async approveCertificate(
@@ -678,9 +966,7 @@ export class CertificatesService {
           where: {
             id: certificateId,
             tenantId: actor.tenantId,
-            ...(actor.roleCode === 'STUDENT'
-              ? { studentUserId: actor.userId }
-              : {}),
+            ...this.studentCertificateScope(actor),
           },
           select: {
             certificateNumber: true,
@@ -1202,9 +1488,7 @@ export class CertificatesService {
           where: {
             id: certificateId,
             tenantId: actor.tenantId,
-            ...(actor.roleCode === 'STUDENT'
-              ? { studentUserId: actor.userId, status: { not: 'PENDING_APPROVAL' } }
-              : {}),
+            ...this.studentCertificateScope(actor),
           },
           select: {
             branchId: true,

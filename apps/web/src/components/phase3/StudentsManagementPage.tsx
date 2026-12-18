@@ -150,6 +150,11 @@ export function StudentsManagementPage({
 
   const [branchFilter, setBranchFilter] = React.useState('ALL');
   const [statusFilter, setStatusFilter] = React.useState<'ALL' | 'ACTIVE' | 'DISABLED'>('ALL');
+  const [selectedStudentIds, setSelectedStudentIds] = React.useState<string[]>([]);
+  const [bulkEnrollOpen, setBulkEnrollOpen] = React.useState(false);
+  const [bulkBatchId, setBulkBatchId] = React.useState('');
+  const [bulkFeePaid, setBulkFeePaid] = React.useState('0');
+  const [bulkEnrolling, setBulkEnrolling] = React.useState(false);
 
   // Add / Edit Student Modal
   const [modalOpen, setModalOpen] = React.useState(false);
@@ -335,6 +340,83 @@ export function StudentsManagementPage({
     });
   }, [students, branchFilter, statusFilter]);
 
+  const activeFilteredStudentIds = React.useMemo(
+    () =>
+      Array.from(
+        new Set(
+          filteredStudents
+            .filter((s) => s.status === 'ACTIVE')
+            .map((s) => s.id),
+        ),
+      ),
+    [filteredStudents],
+  );
+  const allActiveStudentsSelected =
+    activeFilteredStudentIds.length > 0 &&
+    activeFilteredStudentIds.every((id) => selectedStudentIds.includes(id));
+
+  const openBulkEnrollModal = () => {
+    if (selectedStudentIds.length === 0) return;
+    const selectedSet = new Set(selectedStudentIds);
+    const branchIds = Array.from(
+      new Set(
+        students
+          .filter((s) => selectedSet.has(s.id) && s.branchId)
+          .map((s) => s.branchId as string),
+      ),
+    );
+    const firstEligibleBatch =
+      (branchIds.length === 1
+        ? batches.find((b) => b.branchId === branchIds[0])
+        : batches[0]) ?? null;
+    setBulkBatchId(firstEligibleBatch?.id ?? '');
+    setBulkFeePaid('0');
+    setBulkEnrollOpen(true);
+  };
+
+  const handleBulkEnrollSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bulkBatchId || selectedStudentIds.length === 0) return;
+    setBulkEnrolling(true);
+    try {
+      let enrolledCount = 0;
+      let skippedCount = 0;
+      const feePaid = Math.max(0, Number(bulkFeePaid || 0));
+      for (let i = 0; i < selectedStudentIds.length; i += 100) {
+        const chunk = selectedStudentIds.slice(i, i + 100);
+        const res = await apiFetch<{
+          enrolledCount: number;
+          skippedCount: number;
+        }>(`/academics/batches/${bulkBatchId}/enrollments/bulk`, {
+          method: 'POST',
+          body: JSON.stringify({ studentUserIds: chunk, feePaid }),
+        });
+        enrolledCount += res.enrolledCount;
+        skippedCount += res.skippedCount;
+      }
+      pushToast({
+        variant: 'success',
+        title: `Enrolled ${enrolledCount} student(s)`,
+        description:
+          skippedCount > 0
+            ? `${skippedCount} already enrolled or from another branch skipped.`
+            : 'Students now have batch access and fee plans.',
+      });
+      setBulkEnrollOpen(false);
+      setSelectedStudentIds([]);
+      await loadAll();
+      onStudentsChanged?.();
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Bulk course enrollment failed',
+        description: err instanceof Error ? err.message : 'Request failed.',
+      });
+    } finally {
+      setBulkEnrolling(false);
+    }
+  };
+
   const matchingBatches = React.useMemo(() => {
     if (!branchId) return batches;
     return batches.filter((b) => b.branchId === branchId);
@@ -357,6 +439,36 @@ export function StudentsManagementPage({
   }
 
   const columns: DataTableColumn<StudentAccountRow>[] = [
+    ...(canWriteAcademics
+      ? [
+          {
+            key: 'select',
+            header: 'Select',
+            cell: (r: StudentAccountRow) => (
+              <input
+                type="checkbox"
+                aria-label={`Select ${r.fullName}`}
+                disabled={r.status !== 'ACTIVE'}
+                checked={
+                  r.status === 'ACTIVE' && selectedStudentIds.includes(r.id)
+                }
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    setSelectedStudentIds((prev) =>
+                      prev.includes(r.id) ? prev : [...prev, r.id],
+                    );
+                  } else {
+                    setSelectedStudentIds((prev) =>
+                      prev.filter((id) => id !== r.id),
+                    );
+                  }
+                }}
+                className="h-4 w-4 accent-[var(--g800)]"
+              />
+            ),
+          },
+        ]
+      : []),
     {
       key: 'name',
       header: 'Student',
@@ -537,6 +649,36 @@ export function StudentsManagementPage({
             <option value="ACTIVE">Active</option>
             <option value="DISABLED">Disabled</option>
           </SelectInput>
+
+          {canWriteAcademics && activeFilteredStudentIds.length > 0 ? (
+            <>
+              <DimensionalButton
+                type="button"
+                variant="cream"
+                size="sm"
+                onClick={() =>
+                  setSelectedStudentIds(
+                    allActiveStudentsSelected ? [] : activeFilteredStudentIds,
+                  )
+                }
+              >
+                {allActiveStudentsSelected
+                  ? 'Clear Selection'
+                  : `Select All (${activeFilteredStudentIds.length})`}
+              </DimensionalButton>
+              {selectedStudentIds.length > 0 ? (
+                <DimensionalButton
+                  type="button"
+                  variant="purple"
+                  size="sm"
+                  onClick={openBulkEnrollModal}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Enroll Selected in Course / Batch ({selectedStudentIds.length})
+                </DimensionalButton>
+              ) : null}
+            </>
+          ) : null}
         </div>
 
         {error ? (
@@ -563,6 +705,79 @@ export function StudentsManagementPage({
           />
         )}
       </SurfaceCard>
+
+      {bulkEnrollOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <SurfaceCard elevation="pop" className="w-full max-w-md space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--erp-border-subtle)] pb-2">
+              <h3 className="text-base font-extrabold text-[var(--g900)]">
+                Bulk Enroll {selectedStudentIds.length} Student(s) in Course / Batch
+              </h3>
+              <button type="button" onClick={() => setBulkEnrollOpen(false)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleBulkEnrollSubmit} className="space-y-3">
+              <FormField id="bulk-stu-batch" label="Target Course & Batch">
+                <SelectInput
+                  id="bulk-stu-batch"
+                  value={bulkBatchId}
+                  onChange={(e) => setBulkBatchId(e.target.value)}
+                  required
+                >
+                  <option value="">Select Batch</option>
+                  {batches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.course?.name ? `${b.course.name} — ` : ''}
+                      {b.code} ({b.activeEnrollmentCount ?? 0}/{b.capacity} seats)
+                    </option>
+                  ))}
+                </SelectInput>
+              </FormField>
+
+              <FormField
+                id="bulk-stu-feepaid"
+                label="Initial Fee Paid per Student (₹)"
+              >
+                <TextInput
+                  id="bulk-stu-feepaid"
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={bulkFeePaid}
+                  onChange={(e) => setBulkFeePaid(e.target.value)}
+                />
+              </FormField>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <DimensionalButton
+                  type="button"
+                  variant="cream"
+                  size="sm"
+                  onClick={() => setBulkEnrollOpen(false)}
+                >
+                  Cancel
+                </DimensionalButton>
+                <DimensionalButton
+                  type="submit"
+                  variant="purple"
+                  size="sm"
+                  loading={bulkEnrolling}
+                  disabled={!bulkBatchId}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Enroll {selectedStudentIds.length} Student(s)
+                </DimensionalButton>
+              </div>
+            </form>
+          </SurfaceCard>
+        </div>
+      ) : null}
 
       {modalOpen ? (
         <div

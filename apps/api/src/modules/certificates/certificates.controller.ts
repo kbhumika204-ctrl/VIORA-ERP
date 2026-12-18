@@ -24,6 +24,7 @@ import {
   RequirePermissions,
 } from '../../common/auth/decorators';
 import {
+  BulkIssueCertificatesDto,
   CertificatesService,
   IssueCertificateDto,
   RevokeCertificateDto,
@@ -192,6 +193,19 @@ export class CertificatesController {
     @Query('branchId') branchId?: string,
   ) {
     return this.certificatesService.listCertificates(user, branchId);
+  }
+
+  @Post('bulk')
+  @RequirePermissions(PERMISSIONS.CERTIFICATES_WRITE)
+  @ApiOperation({
+    summary: 'Bulk-issue completion certificates for multiple enrolled students in a batch',
+  })
+  bulkIssue(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: BulkIssueCertificatesDto,
+    @Req() req: Request,
+  ) {
+    return this.certificatesService.bulkIssueCertificates(user, dto, req.ip);
   }
 
   @Post()
