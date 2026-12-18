@@ -44,7 +44,7 @@ export class AuthController {
 
   @Public()
   @Post('signup')
-  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
   @ApiOperation({
     summary: 'Self-register a new STUDENT account under an existing active institute',
   })
@@ -58,7 +58,7 @@ export class AuthController {
   @Public()
   @Post('login')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
   @ApiOperation({ summary: 'Authenticate user and issue JWT + refresh token' })
   login(@Body() dto: LoginDto, @Req() req: Request) {
     return this.authService.login(dto, {

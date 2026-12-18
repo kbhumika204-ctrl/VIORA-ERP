@@ -21,7 +21,11 @@ import {
 } from '../../common/auth/decorators';
 import { BatchesService } from './batches.service';
 import { CreateBatchDto } from './dto/create-batch.dto';
-import { EnrollStudentDto, UpdateEnrollmentDto } from './dto/enrollment.dto';
+import {
+  BulkEnrollStudentsDto,
+  EnrollStudentDto,
+  UpdateEnrollmentDto,
+} from './dto/enrollment.dto';
 import { ListBatchesQueryDto } from './dto/list-academics-query.dto';
 import { UpdateBatchDto } from './dto/update-batch.dto';
 
@@ -133,6 +137,18 @@ export class BatchesController {
     @Req() req: Request,
   ) {
     return this.batchesService.enrollStudent(user, id, dto, req.ip);
+  }
+
+  @Post('batches/:id/enrollments/bulk')
+  @RequirePermissions(PERMISSIONS.ACADEMICS_WRITE)
+  @ApiOperation({ summary: 'Bulk enroll multiple branch students into a batch' })
+  bulkEnrollStudents(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: BulkEnrollStudentsDto,
+    @Req() req: Request,
+  ) {
+    return this.batchesService.bulkEnrollStudents(user, id, dto, req.ip);
   }
 
   @Post('batches/:id/self-enroll')

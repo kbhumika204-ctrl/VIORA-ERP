@@ -582,6 +582,21 @@ describe('Phase 3 — Branches, Courses, Batches, Faculty & Staff/Permissions E2
     expect(batchDetailRes.body.enrollments[0].studentUser.id).toBe(
       student1UserId,
     );
+
+    // Branch 1 Admin increases capacity via PATCH and bulk-enrolls Student 1 (skipped) + Student 2
+    await request(app.getHttpServer())
+      .patch(`/api/v1/academics/batches/${batch1Id}`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`)
+      .send({ capacity: 5 })
+      .expect(200);
+
+    const bulkEnrollRes = await request(app.getHttpServer())
+      .post(`/api/v1/academics/batches/${batch1Id}/enrollments/bulk`)
+      .set('Authorization', `Bearer ${branch1AdminToken}`)
+      .send({ studentUserIds: [student1UserId, student2UserId], feePaid: 2000 })
+      .expect(201);
+    expect(bulkEnrollRes.body.enrolledCount).toBe(1);
+    expect(bulkEnrollRes.body.skippedCount).toBe(1);
   });
 
   it('updates staff role/branch assignment, manages role permissions, enforces tenant isolation & audit logs', async () => {

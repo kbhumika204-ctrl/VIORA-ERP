@@ -66,9 +66,13 @@ export class PrismaService implements OnModuleDestroy {
       if (
         code === 'P2010' ||
         code === 'P1017' ||
+        code === 'P2028' ||
         msg.includes('ConnectionClosed') ||
         msg.includes('closed the connection')
       ) {
+        if (code === 'P2028') {
+          await new Promise((r) => setTimeout(r, 150));
+        }
         return runOnce();
       }
       throw err;

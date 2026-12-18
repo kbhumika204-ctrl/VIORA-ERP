@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -12,7 +13,11 @@ import { PrismaClient } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { CreateBatchDto } from './dto/create-batch.dto';
-import { EnrollStudentDto, UpdateEnrollmentDto } from './dto/enrollment.dto';
+import {
+  BulkEnrollStudentsDto,
+  EnrollStudentDto,
+  UpdateEnrollmentDto,
+} from './dto/enrollment.dto';
 import { ListBatchesQueryDto } from './dto/list-academics-query.dto';
 import { UpdateBatchDto } from './dto/update-batch.dto';
 
@@ -81,6 +86,7 @@ export class BatchesService {
     const search = query?.search?.trim();
     if (
       actor.roleCode !== 'SUPER_ADMIN' &&
+      actor.roleCode !== 'FACULTY' &&
       query?.branchId &&
       query.branchId !== actor.branchId
     ) {
@@ -89,7 +95,7 @@ export class BatchesService {
       );
     }
     const scopedBranchId =
-      actor.roleCode === 'SUPER_ADMIN'
+      actor.roleCode === 'SUPER_ADMIN' || actor.roleCode === 'FACULTY'
         ? query?.branchId
         : (actor.branchId ?? undefined);
 
@@ -198,6 +204,7 @@ export class BatchesService {
         }
         if (
           actor.roleCode !== 'SUPER_ADMIN' &&
+          actor.roleCode !== 'FACULTY' &&
           batch.branchId !== actor.branchId
         ) {
           throw new ForbiddenException(
@@ -737,7 +744,7 @@ export class BatchesService {
 
         const enrollmentNumber =
           dto.enrollmentNumber?.trim().toUpperCase() ||
-          `ENR-${batch.code.slice(0, 12)}-${Date.now().toString(36).toUpperCase()}`;
+          `ENR-${batch.code.slice(0, 10).toUpperCase()}-${Date.now().toString(36).toUpperCase()}${randomBytes(2).toString('hex').toUpperCase()}`;
 
         const dupNum = await tx.batchEnrollment.findUnique({
           where: {
@@ -816,6 +823,157 @@ export class BatchesService {
           ...created,
           feeAgreed: Number(created.feeAgreed),
           feePaid: Number(created.feePaid),
+        };
+      },
+    );
+  }
+
+  async bulkEnrollStudents(
+    actor: AuthenticatedUser,
+    batchId: string,
+    dto: BulkEnrollStudentsDto,
+    ipAddress?: string,
+  ) {
+    const uniqueIds = [...new Set(dto.studentUserIds)];
+
+    return this.prisma.withRlsContext(
+      {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.roleCode,
+      },
+      async (tx) => {
+        const batch = await tx.batch.findFirst({
+          where: { id: batchId, tenantId: actor.tenantId },
+          select: {
+            id: true,
+            branchId: true,
+            courseId: true,
+            code: true,
+            capacity: true,
+            status: true,
+            branch: { select: { code: true } },
+            course: { select: { id: true, code: true, defaultFee: true } },
+          },
+        });
+        if (!batch) {
+          throw new NotFoundException('Batch not found');
+        }
+        if (
+          actor.roleCode !== 'SUPER_ADMIN' &&
+          batch.branchId !== actor.branchId
+        ) {
+          throw new ForbiddenException(
+            'Cannot enroll students in a batch outside your branch',
+          );
+        }
+        if (batch.status === 'CANCELLED' || batch.status === 'COMPLETED') {
+          throw new BadRequestException(
+            `Cannot enroll into a ${batch.status} batch`,
+          );
+        }
+
+        const feeAgreed = Number(batch.course.defaultFee);
+        const feePaid = dto.feePaid ?? 0;
+        if (feePaid > feeAgreed) {
+          throw new BadRequestException('feePaid cannot exceed course fee');
+        }
+
+        const [existingEnrollments, students, activeCount] = await Promise.all([
+          tx.batchEnrollment.findMany({
+            where: {
+              tenantId: actor.tenantId,
+              batchId: batch.id,
+              studentUserId: { in: uniqueIds },
+            },
+            select: { studentUserId: true },
+          }),
+          tx.user.findMany({
+            where: {
+              id: { in: uniqueIds },
+              tenantId: actor.tenantId,
+              branchId: batch.branchId,
+              status: 'ACTIVE',
+              role: { code: 'STUDENT' },
+            },
+            select: { id: true, fullName: true, email: true, phone: true },
+          }),
+          tx.batchEnrollment.count({
+            where: {
+              tenantId: actor.tenantId,
+              batchId: batch.id,
+              status: 'ACTIVE',
+            },
+          }),
+        ]);
+
+        const alreadySet = new Set(existingEnrollments.map((e) => e.studentUserId));
+        const toEnroll = students.filter((s) => !alreadySet.has(s.id));
+
+        if (activeCount + toEnroll.length > batch.capacity) {
+          const seatsLeft = Math.max(0, batch.capacity - activeCount);
+          throw new BadRequestException(
+            `Only ${seatsLeft} seat(s) left in batch ${batch.code}, cannot enroll ${toEnroll.length} students`,
+          );
+        }
+
+        const enrolled: Array<{ id: string; enrollmentNumber: string }> = [];
+        for (const student of toEnroll) {
+          const enrollmentNumber = `ENR-${batch.code.slice(0, 8).toUpperCase()}-${Date.now().toString(36).toUpperCase()}${randomBytes(2).toString('hex').toUpperCase()}`;
+          const created = await tx.batchEnrollment.create({
+            data: {
+              tenantId: actor.tenantId,
+              branchId: batch.branchId,
+              batchId: batch.id,
+              studentUserId: student.id,
+              enrollmentNumber,
+              feeAgreed,
+              feePaid,
+            },
+            select: { id: true, enrollmentNumber: true },
+          });
+
+          await this.ensureAdmissionAndFeePlanForEnrollment(tx, {
+            tenantId: actor.tenantId,
+            branchId: batch.branchId,
+            branchCode: batch.branch.code,
+            courseId: batch.courseId,
+            courseCode: batch.course.code,
+            batchId: batch.id,
+            batchEnrollmentId: created.id,
+            studentUserId: student.id,
+            studentName: student.fullName,
+            studentEmail: student.email,
+            studentPhone: student.phone,
+            actorUserId: actor.userId,
+            feeAgreed,
+            feePaid,
+          });
+          enrolled.push(created);
+        }
+
+        if (enrolled.length > 0) {
+          await this.auditService.recordWithClient(tx, {
+            tenantId: actor.tenantId,
+            branchId: batch.branchId,
+            actorUserId: actor.userId,
+            action: 'BATCH_STUDENTS_BULK_ENROLLED',
+            resourceType: 'batch',
+            resourceId: batch.id,
+            metadata: {
+              batchCode: batch.code,
+              enrolledCount: enrolled.length,
+              skippedCount: uniqueIds.length - toEnroll.length,
+            },
+            ipAddress,
+          });
+        }
+
+        return {
+          enrolledCount: enrolled.length,
+          skippedCount: uniqueIds.length - toEnroll.length,
+          enrollments: enrolled,
         };
       },
     );
@@ -1165,7 +1323,7 @@ export class BatchesService {
           select: { fullName: true, email: true, phone: true },
         });
 
-        const enrollmentNumber = `ENR-${batch.code.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
+        const enrollmentNumber = `ENR-${batch.code.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}${randomBytes(2).toString('hex').toUpperCase()}`;
         const created = await tx.batchEnrollment.create({
           data: {
             tenantId: actor.tenantId,
@@ -1310,9 +1468,7 @@ export class BatchesService {
           ? ('PARTIAL' as const)
           : ('PENDING' as const);
 
-    const suffix = `${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 1000)
-      .toString(36)
-      .toUpperCase()}`;
+    const suffix = `${Date.now().toString(36).toUpperCase()}${randomBytes(3).toString('hex').toUpperCase()}`;
     const admissionNumber = `ADM-${input.branchCode.slice(0, 6).toUpperCase()}-${suffix}`;
     const today = new Date();
 

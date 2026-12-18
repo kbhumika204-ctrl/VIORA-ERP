@@ -158,16 +158,20 @@ export function BatchesManagementPage({
     'UPCOMING' | 'ONGOING' | 'COMPLETED' | 'CANCELLED'
   >('UPCOMING');
 
-  // Enrolled Students panel
+  // Enrolled Students modal
   const [activeBatchDetail, setActiveBatchDetail] =
     React.useState<BatchDetail | null>(null);
+  const [loadingRosterBatchId, setLoadingRosterBatchId] = React.useState<
+    string | null
+  >(null);
   const [branchStudents, setBranchStudents] = React.useState<StudentUserRow[]>(
     [],
   );
-  const [enrollMode, setEnrollMode] = React.useState<'existing' | 'new'>(
-    'existing',
-  );
+  const [enrollMode, setEnrollMode] = React.useState<
+    'existing' | 'bulk' | 'new'
+  >('existing');
   const [selectedStudentId, setSelectedStudentId] = React.useState('');
+  const [selectedBulkIds, setSelectedBulkIds] = React.useState<string[]>([]);
   const [newStudentName, setNewStudentName] = React.useState('');
   const [newStudentEmail, setNewStudentEmail] = React.useState('');
   const [newStudentPhone, setNewStudentPhone] = React.useState('');
@@ -282,6 +286,11 @@ export function BatchesManagementPage({
       return;
     }
 
+    const parsedCap = Number.parseInt(capacity, 10);
+    const safeCapacity = Number.isFinite(parsedCap)
+      ? Math.min(500, Math.max(1, parsedCap))
+      : 30;
+
     setSaving(true);
     try {
       if (editingBatch) {
@@ -295,7 +304,7 @@ export function BatchesManagementPage({
             roomOrLab: roomOrLab.trim() || undefined,
             startDate,
             endDate,
-            capacity: Math.max(1, Number.parseInt(capacity || '30', 10)),
+            capacity: safeCapacity,
             status,
           }),
         });
@@ -314,7 +323,7 @@ export function BatchesManagementPage({
             roomOrLab: roomOrLab.trim() || undefined,
             startDate,
             endDate,
-            capacity: Math.max(1, Number.parseInt(capacity || '30', 10)),
+            capacity: safeCapacity,
             status,
           }),
         });
@@ -336,6 +345,7 @@ export function BatchesManagementPage({
   };
 
   const openEnrolledStudents = async (b: BatchItem) => {
+    setLoadingRosterBatchId(b.id);
     try {
       const [detail, studentsRes] = await Promise.all([
         apiFetch<BatchDetail>(`/academics/batches/${b.id}`),
@@ -345,10 +355,19 @@ export function BatchesManagementPage({
             )
           : Promise.resolve([] as StudentUserRow[]),
       ]);
+      const enrolledSet = new Set(detail.enrollments.map((e) => e.studentUser.id));
+      const unenrolled = studentsRes.filter((s) => !enrolledSet.has(s.id));
       setActiveBatchDetail(detail);
       setBranchStudents(studentsRes);
-      setSelectedStudentId(studentsRes[0]?.id ?? '');
-      setEnrollMode(studentsRes.length === 0 ? 'new' : 'existing');
+      setSelectedStudentId(unenrolled[0]?.id ?? studentsRes[0]?.id ?? '');
+      setSelectedBulkIds([]);
+      setEnrollMode(
+        studentsRes.length === 0
+          ? 'new'
+          : unenrolled.length > 1
+            ? 'bulk'
+            : 'existing',
+      );
       setNewStudentName('');
       setNewStudentEmail('');
       setNewStudentPhone('');
@@ -360,6 +379,45 @@ export function BatchesManagementPage({
         title: 'Cannot load batch roster',
         description: err instanceof Error ? err.message : 'Request failed',
       });
+    } finally {
+      setLoadingRosterBatchId(null);
+    }
+  };
+
+  const handleBulkEnrollStudents = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeBatchDetail || selectedBulkIds.length === 0) return;
+
+    setEnrolling(true);
+    try {
+      const res = await apiFetch<{
+        enrolledCount: number;
+        skippedCount: number;
+      }>(`/academics/batches/${activeBatchDetail.id}/enrollments/bulk`, {
+        method: 'POST',
+        body: JSON.stringify({
+          studentUserIds: selectedBulkIds,
+          feePaid: Math.max(0, Number(enrollFeePaid || 0)),
+        }),
+      });
+      pushToast({
+        variant: 'success',
+        title: `Enrolled ${res.enrolledCount} student(s)`,
+        description:
+          res.skippedCount > 0
+            ? `${res.skippedCount} already enrolled or ineligible skipped.`
+            : undefined,
+      });
+      await openEnrolledStudents(activeBatchDetail);
+      await loadAll();
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Bulk enrollment failed',
+        description: err instanceof Error ? err.message : 'Request failed',
+      });
+    } finally {
+      setEnrolling(false);
     }
   };
 
@@ -527,6 +585,7 @@ export function BatchesManagementPage({
           <DimensionalButton
             variant="purple"
             size="sm"
+            loading={loadingRosterBatchId === r.id}
             onClick={() => void openEnrolledStudents(r)}
           >
             Enroll / Students ({r.activeEnrollmentCount ?? 0})
@@ -608,15 +667,26 @@ export function BatchesManagementPage({
       ) : null}
 
       {formOpen && canManageBatches ? (
-        <SurfaceCard elevation="pop">
-          <div className="mb-4 flex items-center justify-between">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+        <SurfaceCard
+          elevation="pop"
+          className="max-h-[92vh] w-full max-w-3xl overflow-y-auto"
+        >
+          <div className="mb-4 flex items-center justify-between border-b border-[var(--erp-border-subtle)] pb-3">
             <h3 className="text-base font-extrabold text-[var(--erp-ink)]">
               {editingBatch ? `Edit Batch (${editingBatch.code})` : 'Create Batch'}
             </h3>
             <DimensionalButton
               variant="cream"
               size="sm"
-              onClick={() => setFormOpen(false)}
+              onClick={() => {
+                setFormOpen(false);
+                setEditingBatch(null);
+              }}
             >
               Cancel
             </DimensionalButton>
@@ -737,6 +807,7 @@ export function BatchesManagementPage({
                     id="batch-capacity"
                     type="number"
                     min={1}
+                    max={500}
                     value={capacity}
                     onChange={(e) => setCapacity(e.target.value)}
                   />
@@ -790,18 +861,48 @@ export function BatchesManagementPage({
               </div>
             </div>
 
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
+              <DimensionalButton
+                type="button"
+                variant="cream"
+                onClick={() => {
+                  setFormOpen(false);
+                  setEditingBatch(null);
+                }}
+              >
+                Cancel
+              </DimensionalButton>
               <DimensionalButton type="submit" variant="purple" loading={saving}>
                 {editingBatch ? 'Save Batch Changes' : 'Create Batch'}
               </DimensionalButton>
             </div>
           </form>
         </SurfaceCard>
+        </div>
       ) : null}
 
-      {/* Enrolled Students Panel */}
-      {activeBatchDetail ? (
-        <SurfaceCard elevation="pop">
+      {/* Enrolled Students & Bulk Enroll Modal */}
+      {activeBatchDetail ? (() => {
+        const enrolledIds = new Set(
+          activeBatchDetail.enrollments.map((e) => e.studentUser.id),
+        );
+        const unenrolledStudents = branchStudents.filter(
+          (s) => !enrolledIds.has(s.id),
+        );
+        const allSelected =
+          unenrolledStudents.length > 0 &&
+          unenrolledStudents.every((s) => selectedBulkIds.includes(s.id));
+
+        return (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+        <SurfaceCard
+          elevation="pop"
+          className="max-h-[92vh] w-full max-w-3xl overflow-y-auto"
+        >
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--erp-border-subtle)] pb-4">
             <div>
               <div className="flex items-center gap-2">
@@ -833,7 +934,19 @@ export function BatchesManagementPage({
                 <p className="text-xs font-extrabold tracking-wide text-[var(--erp-ink)] uppercase">
                   Enroll Student in {activeBatchDetail.name}
                 </p>
-                <div className="inline-flex rounded-xl border border-[var(--erp-border-subtle)] bg-[var(--erp-surface-solid)] p-1">
+                <div className="inline-flex flex-wrap rounded-xl border border-[var(--erp-border-subtle)] bg-[var(--erp-surface-solid)] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setEnrollMode('bulk')}
+                    className={cn(
+                      'rounded-lg px-3 py-1 text-xs font-bold',
+                      enrollMode === 'bulk'
+                        ? 'bg-[var(--g800)] text-white'
+                        : 'text-[var(--erp-ink-muted)]',
+                    )}
+                  >
+                    Bulk Enroll ({unenrolledStudents.length})
+                  </button>
                   <button
                     type="button"
                     onClick={() => setEnrollMode('existing')}
@@ -844,7 +957,7 @@ export function BatchesManagementPage({
                         : 'text-[var(--erp-ink-muted)]',
                     )}
                   >
-                    Existing Student ({branchStudents.length})
+                    Single Student ({unenrolledStudents.length})
                   </button>
                   <button
                     type="button"
@@ -856,11 +969,103 @@ export function BatchesManagementPage({
                         : 'text-[var(--erp-ink-muted)]',
                     )}
                   >
-                    + Register & Enroll New Student
+                    + Register & Enroll New
                   </button>
                 </div>
               </div>
 
+              {enrollMode === 'bulk' ? (
+                <form onSubmit={handleBulkEnrollStudents} className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-[var(--erp-ink-muted)]">
+                      {unenrolledStudents.length === 0
+                        ? 'All active branch students are already enrolled in this batch.'
+                        : `${selectedBulkIds.length} of ${unenrolledStudents.length} un-enrolled student(s) selected`}
+                    </p>
+                    {unenrolledStudents.length > 0 ? (
+                      <DimensionalButton
+                        type="button"
+                        variant="cream"
+                        size="sm"
+                        onClick={() =>
+                          setSelectedBulkIds(
+                            allSelected ? [] : unenrolledStudents.map((s) => s.id),
+                          )
+                        }
+                      >
+                        {allSelected
+                          ? 'Clear Selection'
+                          : `Select All (${unenrolledStudents.length})`}
+                      </DimensionalButton>
+                    ) : null}
+                  </div>
+
+                  {unenrolledStudents.length > 0 ? (
+                    <div className="max-h-48 space-y-1 overflow-y-auto rounded-xl border border-[var(--erp-border-subtle)] bg-[var(--erp-surface-solid)] p-2">
+                      {unenrolledStudents.map((st) => {
+                        const checked = selectedBulkIds.includes(st.id);
+                        return (
+                          <label
+                            key={st.id}
+                            className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[var(--erp-surface-recessed)]"
+                          >
+                            <span className="flex items-center gap-2 font-semibold text-[var(--erp-ink)]">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedBulkIds((prev) => [...prev, st.id]);
+                                  } else {
+                                    setSelectedBulkIds((prev) =>
+                                      prev.filter((id) => id !== st.id),
+                                    );
+                                  }
+                                }}
+                                className="h-4 w-4 accent-[var(--g800)]"
+                              />
+                              {st.fullName}
+                            </span>
+                            <span className="text-[11px] text-[var(--erp-ink-muted)]">
+                              {st.email}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+
+                  <div className="grid items-end gap-3 sm:grid-cols-12">
+                    <div className="sm:col-span-5">
+                      <FormField
+                        id="bulk-enroll-paid"
+                        label="Initial Fee Paid per Student (₹)"
+                      >
+                        <TextInput
+                          id="bulk-enroll-paid"
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          value={enrollFeePaid}
+                          onChange={(e) => setEnrollFeePaid(e.target.value)}
+                        />
+                      </FormField>
+                    </div>
+                    <div className="sm:col-span-7">
+                      <DimensionalButton
+                        type="submit"
+                        variant="purple"
+                        loading={enrolling}
+                        disabled={selectedBulkIds.length === 0}
+                        className="w-full"
+                      >
+                        <UserPlus className="h-4 w-4" aria-hidden="true" />
+                        Enroll Selected Students ({selectedBulkIds.length})
+                      </DimensionalButton>
+                    </div>
+                  </div>
+                </form>
+              ) : (
               <form onSubmit={handleEnrollStudent} className="space-y-3">
                 {enrollMode === 'existing' ? (
                   <div className="grid items-end gap-3 sm:grid-cols-12">
@@ -871,12 +1076,12 @@ export function BatchesManagementPage({
                           value={selectedStudentId}
                           onChange={(e) => setSelectedStudentId(e.target.value)}
                         >
-                          {branchStudents.length === 0 ? (
+                          {unenrolledStudents.length === 0 ? (
                             <option value="">
-                              No existing students in branch — switch to &quot;+ Register & Enroll&quot;
+                              All branch students enrolled — switch to &quot;+ Register &amp; Enroll&quot;
                             </option>
                           ) : (
-                            branchStudents.map((st) => (
+                            unenrolledStudents.map((st) => (
                               <option key={st.id} value={st.id}>
                                 {st.fullName} ({st.email})
                               </option>
@@ -980,6 +1185,7 @@ export function BatchesManagementPage({
                   </div>
                 )}
               </form>
+              )}
             </div>
           ) : null}
 
@@ -1074,7 +1280,9 @@ export function BatchesManagementPage({
             )}
           </div>
         </SurfaceCard>
-      ) : null}
+        </div>
+        );
+      })() : null}
 
       {/* Filter Toolbar */}
       <SurfaceCard
@@ -1273,6 +1481,7 @@ export function BatchesManagementPage({
                   <DimensionalButton
                     variant="purple"
                     size="sm"
+                    loading={loadingRosterBatchId === b.id}
                     onClick={() => void openEnrolledStudents(b)}
                   >
                     <Users className="h-3.5 w-3.5" aria-hidden="true" />
