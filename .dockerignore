@@ -1,0 +1,27 @@
+# Ignore VCS and local environment secrets
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+
+# Ignore local dependencies and build outputs
+node_modules
+**/node_modules
+apps/web/.next
+apps/api/dist
+packages/shared/dist
+.swc-cache
+.vitest-cache
+.private-storage
+
+# Ignore docs and design files
+docs
+*.md
+*.pdf
+*.docx
+*.jpeg
+*.jpg
+*.png

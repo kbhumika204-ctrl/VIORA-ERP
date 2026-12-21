@@ -29,6 +29,7 @@ export const envSchema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
 
+  STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   STORAGE_PROVIDER: z.enum(['s3', 'minio', 'r2']).default('s3'),
   STORAGE_ENDPOINT: z.string().optional(),
   STORAGE_REGION: z.string().default('us-east-1'),

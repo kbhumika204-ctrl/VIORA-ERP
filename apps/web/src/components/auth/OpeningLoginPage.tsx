@@ -1,12 +1,14 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import {
   ArrowRight,
   Building2,
   Eye,
   EyeOff,
   Globe,
+  HelpCircle,
   Lock,
   Mail,
   Moon,
@@ -225,7 +227,7 @@ export function OpeningLoginPage({ onAuthenticated }: OpeningLoginPageProps) {
       <TopRightWaveBackdrop />
 
       {/* Top utility controls */}
-      <div className="relative z-10 mx-auto mb-6 flex max-w-6xl items-center justify-between">
+      <header className="relative z-10 mx-auto mb-6 flex max-w-6xl items-center justify-between">
         <div className="flex items-center gap-2.5">
           <ClayGradCapIcon className="h-10 w-10" />
           <div>
@@ -239,6 +241,13 @@ export function OpeningLoginPage({ onAuthenticated }: OpeningLoginPageProps) {
         </div>
 
         <div className="flex items-center gap-2">
+          <Link
+            href="/faqs"
+            className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-[var(--erp-border-subtle)] bg-[var(--erp-surface-solid)] px-3.5 text-xs font-bold text-[var(--erp-ink)] shadow-[var(--erp-shadow-btn-cream)] hover:text-[var(--erp-purple)]"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-[var(--erp-purple)]" aria-hidden="true" />
+            <span>{isHi ? 'सहायता' : 'FAQs'}</span>
+          </Link>
           <button
             type="button"
             onClick={toggleLocale}
@@ -260,10 +269,10 @@ export function OpeningLoginPage({ onAuthenticated }: OpeningLoginPageProps) {
             )}
           </button>
         </div>
-      </div>
+      </header>
 
       {/* Main 3D Split Opening Card */}
-      <div className="relative z-10 mx-auto grid max-w-6xl items-stretch gap-6 lg:grid-cols-12">
+      <main className="relative z-10 mx-auto grid max-w-6xl items-stretch gap-6 lg:grid-cols-12">
         {/* Left Royal Purple 3D Showcase Panel */}
         <div className="erp-sidebar-3d relative flex flex-col justify-between overflow-hidden rounded-[2rem] p-8 text-white lg:col-span-5">
           <div className="space-y-4">
@@ -807,7 +816,24 @@ export function OpeningLoginPage({ onAuthenticated }: OpeningLoginPageProps) {
             </form>
           )}
         </div>
-      </div>
+      </main>
+
+      <footer className="relative z-10 mx-auto mt-6 flex max-w-6xl flex-wrap items-center justify-between gap-3 px-1 text-xs text-[var(--erp-ink-muted)]">
+        <p className="font-semibold">
+          VIORA Computer Institute ERP — Multi-Branch Admissions, Fees &amp; Academic Operations
+        </p>
+        <nav aria-label="Footer navigation" className="flex items-center gap-4 font-bold">
+          <Link href="/" className="hover:text-[var(--erp-purple)]">
+            Home
+          </Link>
+          <Link href="/login" className="hover:text-[var(--erp-purple)]">
+            Portal Sign In
+          </Link>
+          <Link href="/faqs" className="hover:text-[var(--erp-purple)]">
+            FAQs &amp; Help
+          </Link>
+        </nav>
+      </footer>
     </div>
   );
 }

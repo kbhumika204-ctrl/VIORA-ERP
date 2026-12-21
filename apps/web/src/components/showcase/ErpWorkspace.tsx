@@ -334,17 +334,7 @@ export function ErpWorkspace() {
     setActiveNav(navId);
   };
 
-  if (!ready) {
-    return (
-      <div className="mx-auto grid max-w-6xl gap-5 p-8 sm:grid-cols-3">
-        <CardSkeleton />
-        <CardSkeleton />
-        <CardSkeleton />
-      </div>
-    );
-  }
-
-  if (!session) {
+  if (!ready || !session) {
     return <OpeningLoginPage onAuthenticated={() => setActiveNav('dashboard')} />;
   }
 

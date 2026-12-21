@@ -66,8 +66,8 @@
   --erp-danger-soft: rgba(180, 35, 24, 0.1);
 
   /* Typography */
-  --erp-font-sans: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --erp-font-display: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --erp-font-sans: var(--font-plus-jakarta), 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --erp-font-display: var(--font-plus-jakarta), 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
 
   /* Radii & Spacing */
   --erp-radius-card: 1.25rem;

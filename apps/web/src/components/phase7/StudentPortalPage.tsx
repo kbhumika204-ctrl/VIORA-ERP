@@ -592,6 +592,8 @@ export function StudentPortalPage({
                     <img
                       src={photoUrl}
                       alt={dashboard.profile.fullName}
+                      width={48}
+                      height={48}
                       className="h-12 w-12 rounded-xl border border-[var(--erp-border-subtle)] object-cover"
                     />
                   ) : (

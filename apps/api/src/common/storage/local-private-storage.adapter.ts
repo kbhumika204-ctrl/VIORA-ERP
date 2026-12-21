@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { S3PrivateStorageAdapter } from './s3-private-storage.adapter';
 import {
   SignedUrlOptions,
   StoragePort,
@@ -84,6 +85,17 @@ export function validateAdmissionUpload(input: {
 @Injectable()
 export class LocalPrivateStorageAdapter implements StoragePort {
   private readonly rootDir = resolve(process.cwd(), '.private-storage');
+  private s3Adapter: S3PrivateStorageAdapter | null = null;
+
+  private getS3IfEnabled(): S3PrivateStorageAdapter | null {
+    if (process.env.STORAGE_DRIVER !== 's3') {
+      return null;
+    }
+    if (!this.s3Adapter) {
+      this.s3Adapter = S3PrivateStorageAdapter.fromEnv(process.env);
+    }
+    return this.s3Adapter;
+  }
 
   private resolveSafePath(key: string): string {
     const cleanKey = key.replace(/^\/+/, '');
@@ -97,6 +109,10 @@ export class LocalPrivateStorageAdapter implements StoragePort {
   async uploadPrivateObject(
     input: UploadPrivateObjectInput,
   ): Promise<{ key: string }> {
+    const s3 = this.getS3IfEnabled();
+    if (s3) {
+      return s3.uploadPrivateObject(input);
+    }
     const target = this.resolveSafePath(input.key);
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, input.body);
@@ -104,15 +120,27 @@ export class LocalPrivateStorageAdapter implements StoragePort {
   }
 
   async readPrivateObject(key: string): Promise<Buffer> {
+    const s3 = this.getS3IfEnabled();
+    if (s3) {
+      return s3.readPrivateObject(key);
+    }
     const target = this.resolveSafePath(key);
     return readFile(target);
   }
 
   async getSignedDownloadUrl(options: SignedUrlOptions): Promise<string> {
+    const s3 = this.getS3IfEnabled();
+    if (s3) {
+      return s3.getSignedDownloadUrl(options);
+    }
     return `/api/v1/admissions/documents/stream?key=${encodeURIComponent(options.key)}`;
   }
 
   async deleteObject(key: string): Promise<void> {
+    const s3 = this.getS3IfEnabled();
+    if (s3) {
+      return s3.deleteObject(key);
+    }
     const target = this.resolveSafePath(key);
     await unlink(target).catch(() => undefined);
   }
